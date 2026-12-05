@@ -31,6 +31,14 @@ Puis ouvrir <http://localhost:8765/index.html>.
 
 > Un simple double-clic sur `index.html` fonctionne aussi, mais un serveur local évite les restrictions du navigateur (`file://`).
 
+## Déploiement (GitHub Pages)
+
+Un workflow GitHub Actions (`.github/workflows/deploy-pages.yml`) vérifie la syntaxe du code puis publie le site sur GitHub Pages à chaque push sur `main`.
+
+- URL attendue : <https://zhaoside4444.github.io/yusuan/>
+- Prérequis (une seule fois) : dans **Settings → Pages**, choisir **Source : GitHub Actions**.
+- Déclenchement manuel possible depuis l'onglet **Actions** (`workflow_dispatch`).
+
 ## Structure
 
 | Fichier | Rôle |
