@@ -2084,10 +2084,15 @@
     el.textContent = `Stockage local : ${kb} Ko · ${nExp} dépense(s) · ${nPrs} prestation(s). Données conservées sur cet appareil uniquement.`;
   }
 
-  function exportJSON() {
+  async function exportJSON() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    downloadBlob(blob, `yusuan-sauvegarde-${todayISO()}.json`);
-    showToast('Sauvegarde JSON exportée.', 'success');
+    try {
+      await downloadBlob(blob, `yusuan-sauvegarde-${todayISO()}.json`);
+      showToast('Sauvegarde JSON exportée.', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast("Impossible d'exporter la sauvegarde.", 'error');
+    }
   }
 
   function importJSON(file) {
@@ -2113,7 +2118,7 @@
     reader.readAsText(file);
   }
 
-  function exportCSV() {
+  async function exportCSV() {
     const rows = [
       ['Date', 'Libellé', 'Montant_EUR', 'Catégorie', 'Nécessité', 'Domaine', 'Prestation', 'Quantité', 'Unité', 'Prix_référence', 'Unité_référence', 'Produit', 'Enseigne', 'Note']
     ];
@@ -2139,11 +2144,52 @@
       ]);
     }
     const csv = '\uFEFF' + rows.map(r => r.map(cell => '"' + String(cell ?? '').replace(/"/g, '""') + '"').join(';')).join('\n');
-    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `yusuan-depenses-${todayISO()}.csv`);
-    showToast('Export CSV téléchargé.', 'success');
+    try {
+      await downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `yusuan-depenses-${todayISO()}.csv`);
+      showToast('Export CSV téléchargé.', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast("Impossible d'exporter le fichier CSV.", 'error');
+    }
   }
 
-  function downloadBlob(blob, filename) {
+  function isNativeApp() {
+    return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = String(reader.result || '');
+        const comma = result.indexOf(',');
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(reader.error || new Error('Lecture du fichier impossible'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function downloadBlob(blob, filename) {
+    // Dans l'APK, les téléchargements blob:// ne fonctionnent pas : on écrit le
+    // fichier dans le cache natif puis on ouvre la feuille de partage Android
+    // (l'utilisateur peut l'enregistrer dans Fichiers, Drive, envoyer, etc.).
+    if (isNativeApp()) {
+      const plugins = window.Capacitor.Plugins || {};
+      const Filesystem = plugins.Filesystem;
+      const Share = plugins.Share;
+      if (Filesystem && Share) {
+        const data = await blobToBase64(blob);
+        const written = await Filesystem.writeFile({ path: filename, data, directory: 'CACHE' });
+        try {
+          await Share.share({ title: filename, url: written.uri, dialogTitle: 'Enregistrer ou partager' });
+        } catch (err) {
+          // Annulation de la feuille de partage : le fichier a bien été écrit.
+          if (!/cancel/i.test(String(err && (err.message || err)))) throw err;
+        }
+        return;
+      }
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -2711,8 +2757,24 @@
   }
 
   // ---------- INIT ----------
+  function bindNativeNavigation() {
+    if (!isNativeApp()) return;
+    const AppPlugin = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (!AppPlugin) return;
+    AppPlugin.addListener('backButton', () => {
+      const openModals = qsa('.modal-overlay.open');
+      if (openModals.length || navHistory.length || currentPage !== 'home') {
+        goBack();
+        return;
+      }
+      // Déjà sur l'accueil : le bouton retour quitte l'application.
+      AppPlugin.exitApp();
+    });
+  }
+
   function init() {
     bindEvents();
+    bindNativeNavigation();
     setAnaPreset('6m');
     setPricePreset('12m');
     // initial navigation state (no history)

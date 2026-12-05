@@ -39,6 +39,45 @@ Un workflow GitHub Actions (`.github/workflows/deploy-pages.yml`) vérifie la sy
 - Prérequis (une seule fois) : dans **Settings → Pages**, choisir **Source : GitHub Actions**.
 - Déclenchement manuel possible depuis l'onglet **Actions** (`workflow_dispatch`).
 
+## Application Android (APK)
+
+L'application web est empaquetée avec **Capacitor** (projet natif dans `android/`). L'APK fonctionne hors-ligne : les fichiers web sont embarqués dans l'APK.
+
+### Obtenir l'APK
+
+1. Aller dans l'onglet **Actions** du dépôt → workflow **Build Android APK**.
+2. Ouvrir le dernier run réussi → section **Artifacts** → télécharger `yusuan-debug-apk`.
+3. Sur le téléphone, ouvrir `yusuan-debug.apk` et autoriser l'installation d'applications inconnues.
+
+Un APK est aussi construit automatiquement à chaque push sur `main`. Pour créer une **Release GitHub** avec l'APK attaché, pousser un tag :
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+> L'APK est signé avec la clé **debug** (suffisant pour installer et tester). Pour une publication sur le Play Store, il faudra une signature release (keystore + secrets GitHub).
+
+### Compiler localement (optionnel)
+
+Prérequis : Node.js 20+, JDK 21, Android SDK (ou Android Studio).
+
+```bash
+npm ci
+npm run build:web
+npx cap sync android
+cd android
+./gradlew assembleDebug
+```
+
+APK généré : `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+### Notes Android
+
+- Bouton retour physique géré (ferme les panneaux, remonte l'historique, quitte sur l'accueil).
+- Exports CSV/JSON : ouverture de la feuille de partage Android pour enregistrer le fichier (Fichiers, Drive, etc.).
+- Les données restent stockées localement dans l'application (`localStorage` du WebView).
+
 ## Structure
 
 | Fichier | Rôle |
@@ -48,6 +87,11 @@ Un workflow GitHub Actions (`.github/workflows/deploy-pages.yml`) vérifie la sy
 | `app.js` | État, logique métier, rendu, migrations, export/import |
 | `manifest.json` | Métadonnées PWA |
 | `favicon.svg` | Icône (算 rouge sur fond blanc) |
+| `package.json` | Scripts de build et dépendances Capacitor |
+| `capacitor.config.json` | Configuration de l'application Android |
+| `scripts/build-web.mjs` | Prépare `www/` (assets embarqués dans l'APK) |
+| `assets/icon.png` | Source de l'icône Android |
+| `android/` | Projet Android natif (Capacitor) |
 
 ## Données et confidentialité
 
@@ -63,6 +107,6 @@ Un workflow GitHub Actions (`.github/workflows/deploy-pages.yml`) vérifie la sy
 
 ## Pistes
 
-- Application Android native (Kotlin + Compose).
+- Application Android 100 % native (Kotlin + Compose) à terme.
 - OCR de tickets + catégorisation assistée.
-- Distribution de l'APK via GitHub Releases.
+- Signature release et publication sur le Play Store.

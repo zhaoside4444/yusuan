@@ -1,0 +1,8 @@
+{
+  "appId": "com.zhaoside4444.yusuan",
+  "appName": "Yusuan",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}

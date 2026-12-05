@@ -13,3 +13,6 @@ desktop.ini
 *.tmp
 _*.py
 node_modules/
+
+# Site web généré pour Capacitor (npm run build:web)
+www/
