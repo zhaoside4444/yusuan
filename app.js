@@ -1,0 +1,2727 @@
+/* Yusuan 预算 - MVP app logic */
+(() => {
+  'use strict';
+
+  // ---------- CONSTANTS ----------
+  const STORAGE_KEY = 'yusuan_v1';
+  const THRESHOLDS = { warn: 70, danger: 90, over: 100 };
+  const NECESSITY = {
+    indispensable: { label: 'Indispensable', class: 'indispensable' },
+    besoin:        { label: 'Besoin',        class: 'besoin' },
+    dispensable:   { label: 'Dispensable',   class: 'dispensable' }
+  };
+  const STATUS = {
+    devis:    { label: 'Devis',    class: 'devis' },
+    en_cours: { label: 'En cours', class: 'en_cours' },
+    livree:   { label: 'Livrée',   class: 'livree' },
+    payee:    { label: 'Payée',    class: 'payee' }
+  };
+  const DOMAIN = { PRO: 'Pro', PERSO: 'Perso' };
+
+  const DEFAULT_CATEGORIES = [
+    { id: 'cat_alimentation',   name: 'Alimentation',    defaultNecessity: 'besoin',        color: '#7a9a6a' },
+    { id: 'cat_hygiene',        name: 'Hygiène',         defaultNecessity: 'besoin',        color: '#6a9a9a' },
+    { id: 'cat_carburant',      name: 'Carburant',       defaultNecessity: 'besoin',        color: '#9a8a6a' },
+    { id: 'cat_transport',      name: 'Transport',       defaultNecessity: 'besoin',        color: '#7a8aa5' },
+    { id: 'cat_abonnements',    name: 'Abonnements',     defaultNecessity: 'indispensable', color: '#8a7aa5' },
+    { id: 'cat_credit',         name: 'Crédit',          defaultNecessity: 'indispensable', color: '#a06a6a' },
+    { id: 'cat_materiel',       name: 'Matériel cuisine',defaultNecessity: 'besoin',        color: '#a58a7a' },
+    { id: 'cat_emballage',      name: 'Emballage',       defaultNecessity: 'besoin',        color: '#a59a7a' },
+    { id: 'cat_logement',       name: 'Logement',        defaultNecessity: 'indispensable', color: '#7a8a8a' },
+    { id: 'cat_sante',          name: 'Santé',           defaultNecessity: 'indispensable', color: '#a57a7a' },
+    { id: 'cat_divers',         name: 'Divers',          defaultNecessity: 'besoin',        color: '#8a827d' }
+  ];
+
+  // ---------- UTILITIES ----------
+  const uid = (p = 'id') => p + '_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  const todayISO = () => {
+    const d = new Date();
+    const off = d.getTimezoneOffset();
+    return new Date(d.getTime() - off * 60000).toISOString().slice(0, 10);
+  };
+  const monthKey = (dateISO) => (dateISO || todayISO()).slice(0, 7);
+  const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+
+  function parseAmountToCents(input) {
+    if (input === null || input === undefined) return null;
+    let s = String(input).trim();
+    if (!s) return null;
+    // allow calculator-like expressions: digits, spaces, + - * / ( ) , .
+    if (!/^[0-9\s+\-*/().,]+$/.test(s)) return null;
+    s = s.replace(/,/g, '.').replace(/\s+/g, '');
+    if (!s) return null;
+    try {
+      // eslint-disable-next-line no-new-func
+      const val = Function('"use strict"; return (' + s + ')')();
+      if (typeof val !== 'number' || !isFinite(val)) return null;
+      return Math.round(val * 100);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function parseQty(input) {
+    if (input === null || input === undefined) return null;
+    let s = String(input).trim();
+    if (!s) return null;
+    s = s.replace(/,/g, '.').replace(/\s+/g, '');
+    const n = Number(s);
+    if (!isFinite(n) || n <= 0) return null;
+    return n;
+  }
+
+  function formatEUR(cents, opts = {}) {
+    const n = (Number(cents) || 0) / 100;
+    return n.toLocaleString('fr-FR', {
+      style: 'currency',
+      currency: 'EUR',
+      minimumFractionDigits: opts.compact ? (Number.isInteger(n) ? 0 : 2) : 2,
+      maximumFractionDigits: 2
+    });
+  }
+
+  function formatNumberFR(n, max = 2) {
+    return Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: max });
+  }
+
+  function formatDateShort(iso) {
+    if (!iso) return '';
+    const d = new Date(iso + 'T00:00:00');
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+  }
+  function formatDateLong(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso + 'T00:00:00');
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  function monthLabelFR(ym) {
+    const d = new Date(ym + '-01T00:00:00');
+    return d.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  }
+  function dayMonthParts(iso) {
+    const d = new Date((iso || todayISO()) + 'T00:00:00');
+    return {
+      day: d.toLocaleDateString('fr-FR', { day: '2-digit' }),
+      mon: d.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')
+    };
+  }
+  function daysRemainingInMonth(ym) {
+    const now = new Date();
+    const cur = monthKey(todayISO());
+    const [y, m] = ym.split('-').map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    if (ym < cur) return 0;
+    if (ym > cur) return lastDay;
+    return Math.max(1, lastDay - now.getDate() + 1);
+  }
+  function escapeHTML(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function normalizeName(s) {
+    return String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ');
+  }
+  function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+
+  // ---------- PRICE / UNIT LOGIC ----------
+  const UNIT_INFO = {
+    g:     { kind: 'mass',   toBase: 0.001, base: 'kg',    label: 'g' },
+    kg:    { kind: 'mass',   toBase: 1,     base: 'kg',    label: 'kg' },
+    ml:    { kind: 'volume', toBase: 0.001, base: 'L',     label: 'ml' },
+    cl:    { kind: 'volume', toBase: 0.01,  base: 'L',     label: 'cl' },
+    L:     { kind: 'volume', toBase: 1,     base: 'L',     label: 'L' },
+    piece: { kind: 'count',  toBase: 1,     base: 'pièce', label: 'pièce' }
+  };
+
+  function computeRefPrice(amountCents, qty, unit) {
+    const info = UNIT_INFO[unit];
+    if (!info || !qty || qty <= 0 || !amountCents || amountCents <= 0) return null;
+    const baseQty = qty * info.toBase;
+    if (baseQty <= 0) return null;
+    const perBase = (amountCents / 100) / baseQty;
+    return { perBase, baseUnit: info.base, baseQty, kind: info.kind };
+  }
+
+  function formatRefPrice(ref) {
+    if (!ref) return '';
+    // For very small per-kg prices keep 2-3 decimals; for piece keep 2
+    const decimals = ref.perBase < 1 ? 3 : 2;
+    return formatNumberFR(ref.perBase, decimals) + ' €/' + ref.baseUnit;
+  }
+
+  // ---------- STORAGE ----------
+  function loadState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return seedState();
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.expenses)) return seedState();
+      return migrateState(parsed);
+    } catch (e) {
+      console.warn('Yusuan: load failed, using seed', e);
+      return seedState();
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      updateStorageInfo();
+    } catch (e) {
+      showToast('Impossible de sauvegarder (stockage plein ?)', 'error');
+      console.error(e);
+    }
+  }
+
+  function migrateState(s) {
+    s.version = s.version || 1;
+    s.categories = Array.isArray(s.categories) && s.categories.length ? s.categories : DEFAULT_CATEGORIES.slice();
+    // ensure new default categories exist (non destructive)
+    for (const def of DEFAULT_CATEGORIES) {
+      if (!s.categories.some(c => c.id === def.id)) s.categories.push(def);
+    }
+    s.prestations = Array.isArray(s.prestations) ? s.prestations : [];
+    s.expenses = Array.isArray(s.expenses) ? s.expenses : [];
+    s.envelopes = Array.isArray(s.envelopes) ? s.envelopes : [];
+    s.recurring = Array.isArray(s.recurring) ? s.recurring : [];
+    s.shoppingLists = Array.isArray(s.shoppingLists) ? s.shoppingLists : [];
+    s.settings = s.settings || {};
+    if (typeof s.settings.monthlyBudgetCents !== 'number') s.settings.monthlyBudgetCents = 0;
+    if (!s.settings.monthlyBudgets || typeof s.settings.monthlyBudgets !== 'object') s.settings.monthlyBudgets = {};
+    // migrate legacy single budget to default
+    if (s.settings.monthlyBudgetCents > 0 && !s.settings.defaultMonthlyBudgetCents) {
+      s.settings.defaultMonthlyBudgetCents = s.settings.monthlyBudgetCents;
+    }
+    if (typeof s.settings.defaultMonthlyBudgetCents !== 'number') s.settings.defaultMonthlyBudgetCents = 0;
+    s.expenses = s.expenses.map(e => isPriceObservation(e) ? enrichPriceObservation(e) : enrichExpense(e));
+    s.recurring = s.recurring.map(r => migrateRecurring(r)).filter(Boolean);
+    s.shoppingLists = s.shoppingLists.map(l => migrateShoppingList(l)).filter(Boolean);
+    return s;
+  }
+
+  function seedState() {
+    const now = new Date();
+    const ym = monthKey(todayISO());
+    const d = (day) => ym + '-' + String(day).padStart(2, '0');
+    // pick reasonable days relative to current month
+    const last = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const dd = (n) => d(clamp(n, 1, last));
+    const ymDate = (offsetMonths, day) => {
+      const dt = new Date(now.getFullYear(), now.getMonth() + offsetMonths, day);
+      const off = dt.getTimezoneOffset();
+      return new Date(dt.getTime() - off * 60000).toISOString().slice(0, 10);
+    };
+
+    const prestations = [
+      {
+        id: uid('prs'), name: 'Buffet anniversaire 30 pers.', client: 'Mme Martin',
+        date: dd(12), status: 'en_cours',
+        totalCents: 90000, depositCents: 35000, budgetCents: 32000,
+        note: 'Acompte reçu, achats à faire le matin. Menu: verrines, quiches, salade composée, dessert.'
+      },
+      {
+        id: uid('prs'), name: 'Déjeuner entreprise 12 pers.', client: 'Atelier Dupont',
+        date: dd(24), status: 'devis',
+        totalCents: 42000, depositCents: 15000, budgetCents: 14000,
+        note: 'Devis envoyé. En attente de validation.'
+      }
+    ];
+
+    const expenses = [
+      { id: uid('exp'), date: dd(2),  amountCents: 2450, label: 'Poulet fermier', categoryId: 'cat_alimentation', necessity: 'indispensable', domain: 'PRO', prestationId: prestations[0].id, qty: 1.2, unit: 'kg', product: 'Poulet fermier', store: 'Marché', note: '' },
+      { id: uid('exp'), date: dd(2),  amountCents: 320,  label: 'Tomates grappes', categoryId: 'cat_alimentation', necessity: 'besoin', domain: 'PRO', prestationId: prestations[0].id, qty: 1, unit: 'kg', product: 'Tomates', store: 'Marché', note: '' },
+      { id: uid('exp'), date: dd(3),  amountCents: 890,  label: 'Saumon fumé', categoryId: 'cat_alimentation', necessity: 'dispensable', domain: 'PRO', prestationId: prestations[0].id, qty: 200, unit: 'g', product: 'Saumon fumé', store: 'Leclerc', note: 'Option verrines premium' },
+      { id: uid('exp'), date: dd(4),  amountCents: 1590, label: 'Beurre AOP', categoryId: 'cat_alimentation', necessity: 'indispensable', domain: 'PRO', prestationId: prestations[0].id, qty: 500, unit: 'g', product: 'Beurre', store: 'Leclerc', note: '' },
+      { id: uid('exp'), date: dd(1),  amountCents: 6850, label: 'Courses semaine', categoryId: 'cat_alimentation', necessity: 'besoin', domain: 'PERSO', prestationId: '', qty: null, unit: '', product: '', store: 'Carrefour', note: '' },
+      { id: uid('exp'), date: dd(5),  amountCents: 6200, label: 'Plein carburant SP95', categoryId: 'cat_carburant', necessity: 'besoin', domain: 'PERSO', prestationId: '', qty: 38.5, unit: 'L', product: 'SP95', store: 'Intermarché', note: '' },
+      { id: uid('exp'), date: dd(6),  amountCents: 1499, label: 'Abonnement mobile', categoryId: 'cat_abonnements', necessity: 'indispensable', domain: 'PERSO', prestationId: '', qty: null, unit: '', product: '', store: '', note: 'Mensuel' },
+      { id: uid('exp'), date: dd(3),  amountCents: 495,  label: 'Liquide vaisselle', categoryId: 'cat_hygiene', necessity: 'besoin', domain: 'PERSO', prestationId: '', qty: 750, unit: 'ml', product: 'Liquide vaisselle', store: 'Lidl', note: '' },
+      { id: uid('exp'), date: dd(7),  amountCents: 1290, label: 'Barquettes alimentaires', categoryId: 'cat_emballage', necessity: 'besoin', domain: 'PRO', prestationId: prestations[0].id, qty: 50, unit: 'piece', product: 'Barquettes 500ml', store: 'Metro', note: '' },
+      { id: uid('exp'), date: dd(8),  amountCents: 2200, label: 'Soda assortiment', categoryId: 'cat_alimentation', necessity: 'dispensable', domain: 'PERSO', prestationId: '', qty: null, unit: '', product: '', store: 'Carrefour', note: '' }
+    ].map(e => enrichExpense(e));
+
+    const envelopes = [
+      { id: uid('env'), categoryId: 'cat_alimentation', month: ym, amountCents: 45000 },
+      { id: uid('env'), categoryId: 'cat_carburant',    month: ym, amountCents: 15000 },
+      { id: uid('env'), categoryId: 'cat_hygiene',      month: ym, amountCents: 4000 },
+      { id: uid('env'), categoryId: 'cat_abonnements',  month: ym, amountCents: 6000 }
+    ];
+
+    const recurring = [
+      { id: uid('rec'), type: 'abonnement', label: 'Forfait mobile', amountCents: 1499, categoryId: 'cat_abonnements', domain: 'PERSO', necessity: 'indispensable', startDate: ymDate(-6, 1), endDate: '', dayOfMonth: 6, active: true, note: 'Sans engagement' },
+      { id: uid('rec'), type: 'credit', label: 'Crédit véhicule', amountCents: 28500, categoryId: 'cat_credit', domain: 'PERSO', necessity: 'indispensable', startDate: ymDate(-10, 15), endDate: ymDate(14, 15), dayOfMonth: 15, active: true, note: 'Remboursement sur 24 mois' }
+    ];
+
+    const shoppingLists = [
+      {
+        id: uid('slist'),
+        name: 'Courses buffet anniversaire',
+        domain: 'PRO',
+        month: ym,
+        prestationId: prestations[0].id,
+        note: 'A acheter avant samedi matin',
+        createdAt: dd(1),
+        items: [
+          { id: uid('sitem'), name: 'Tomates', qty: 2, unit: 'kg', priceCents: 640, necessity: 'besoin', checked: false, convertedExpenseId: '', categoryId: 'cat_alimentation', note: '' },
+          { id: uid('sitem'), name: 'Oeufs', qty: 30, unit: 'piece', priceCents: 690, necessity: 'indispensable', checked: false, convertedExpenseId: '', categoryId: 'cat_alimentation', note: '' },
+          { id: uid('sitem'), name: 'Crème fraîche', qty: 1, unit: 'L', priceCents: 420, necessity: 'indispensable', checked: false, convertedExpenseId: '', categoryId: 'cat_alimentation', note: '' }
+        ]
+      },
+      {
+        id: uid('slist'),
+        name: 'Courses semaine perso',
+        domain: 'PERSO',
+        month: ym,
+        prestationId: '',
+        note: '',
+        createdAt: dd(1),
+        items: [
+          { id: uid('sitem'), name: 'Riz', qty: 1, unit: 'kg', priceCents: 260, necessity: 'indispensable', checked: true, convertedExpenseId: '', categoryId: 'cat_alimentation', note: '' },
+          { id: uid('sitem'), name: 'Yaourts', qty: 12, unit: 'piece', priceCents: 450, necessity: 'besoin', checked: false, convertedExpenseId: '', categoryId: 'cat_alimentation', note: '' }
+        ]
+      }
+    ];
+
+    return {
+      version: 1,
+      categories: DEFAULT_CATEGORIES.slice(),
+      prestations,
+      expenses,
+      envelopes,
+      recurring,
+      shoppingLists,
+      settings: { monthlyBudgetCents: 120000, defaultMonthlyBudgetCents: 120000, monthlyBudgets: {} }
+    };
+  }
+
+  function enrichExpense(e) {
+    const ref = computeRefPrice(e.amountCents, parseQty(e.qty), e.unit);
+    e.refPrice = ref ? ref.perBase : null;
+    e.refUnit = ref ? ref.baseUnit : null;
+    e.baseQty = ref ? ref.baseQty : null;
+    e.product = (e.product || '').trim();
+    e.store = (e.store || '').trim();
+    e.note = e.note || '';
+    e.prestationId = e.prestationId || '';
+    e.domain = e.domain === 'PRO' ? 'PRO' : 'PERSO';
+    e.necessity = NECESSITY[e.necessity] ? e.necessity : 'besoin';
+    e.qty = (e.qty === null || e.qty === undefined || e.qty === '') ? null : Number(e.qty);
+    e.unit = e.unit || '';
+    // recurring metadata (optional)
+    e.recurringId = e.recurringId || '';
+    e.recurringType = e.recurringType || ''; // 'abonnement' | 'credit'
+    e.periodStart = e.periodStart || '';
+    e.periodEnd = e.periodEnd || '';
+    return e;
+  }
+
+  function isPriceObservation(e) { return e && e.type === 'price_observation'; }
+  function isRealExpense(e) { return !isPriceObservation(e); }
+  function realExpenses() { return state.expenses.filter(isRealExpense); }
+
+  function enrichPriceObservation(e) {
+    const ref = computeRefPrice(e.amountCents, parseQty(e.qty), e.unit);
+    e.type = 'price_observation';
+    e.amountCents = Math.max(0, Number(e.amountCents) || 0);
+    e.refPrice = ref ? ref.perBase : null;
+    e.refUnit = ref ? ref.baseUnit : null;
+    e.baseQty = ref ? ref.baseQty : null;
+    e.product = (e.product || '').trim();
+    e.store = (e.store || '').trim();
+    e.note = e.note || '';
+    e.qty = (e.qty === null || e.qty === undefined || e.qty === '') ? null : Number(e.qty);
+    e.unit = e.unit || '';
+    e.date = e.date || todayISO();
+    return e;
+  }
+
+  function migrateRecurring(r) {
+    if (!r || typeof r !== 'object') return null;
+    return {
+      id: r.id || uid('rec'),
+      type: r.type === 'credit' ? 'credit' : 'abonnement',
+      label: r.label || '',
+      amountCents: Number(r.amountCents) || 0,
+      categoryId: r.categoryId || (r.type === 'credit' ? 'cat_credit' : 'cat_abonnements'),
+      domain: r.domain === 'PRO' ? 'PRO' : 'PERSO',
+      necessity: NECESSITY[r.necessity] ? r.necessity : 'indispensable',
+      startDate: r.startDate || '',
+      endDate: r.endDate || '', // empty = ongoing
+      dayOfMonth: clamp(Number(r.dayOfMonth) || 1, 1, 31),
+      active: r.active !== false,
+      note: r.note || ''
+    };
+  }
+
+  function migrateShoppingItem(it) {
+    if (!it || typeof it !== 'object') return null;
+    const qty = parseQty(it.qty);
+    return {
+      id: it.id || uid('sitem'),
+      name: String(it.name || '').trim(),
+      qty: qty,
+      unit: it.unit || '',
+      priceCents: Math.max(0, Number(it.priceCents) || 0),
+      necessity: NECESSITY[it.necessity] ? it.necessity : 'besoin',
+      checked: !!it.checked,
+      unavailable: !!it.unavailable,
+      convertedExpenseId: it.convertedExpenseId || '',
+      categoryId: it.categoryId || 'cat_alimentation',
+      note: it.note || ''
+    };
+  }
+
+  function migrateShoppingList(l) {
+    if (!l || typeof l !== 'object') return null;
+    const items = Array.isArray(l.items) ? l.items.map(migrateShoppingItem).filter(Boolean) : [];
+    return {
+      id: l.id || uid('slist'),
+      name: String(l.name || 'Liste de courses').trim(),
+      domain: l.domain === 'PRO' ? 'PRO' : 'PERSO',
+      month: l.month || monthKey(todayISO()),
+      prestationId: l.prestationId || '',
+      note: l.note || '',
+      items,
+      createdAt: l.createdAt || todayISO()
+    };
+  }
+
+  // ---------- STATE & DERIVED ----------
+  let state = loadState();
+  let currentMonth = monthKey(todayISO());
+  let currentPage = 'home';
+  let prestationFilter = 'all';
+  let currentShoppingListId = (state.shoppingLists && state.shoppingLists[0] && state.shoppingLists[0].id) || null;
+  let navHistory = [];
+
+  function getCategory(id) { return state.categories.find(c => c.id === id) || { id, name: 'Autre', color: '#8a827d', defaultNecessity: 'besoin' }; }
+  function getPrestation(id) { return state.prestations.find(p => p.id === id) || null; }
+
+  function expensesForMonth(ym) { return state.expenses.filter(e => isRealExpense(e) && monthKey(e.date) === ym); }
+  function expensesForPrestation(prestationId) { return state.expenses.filter(e => isRealExpense(e) && e.prestationId === prestationId); }
+
+  function sumCents(items) { return items.reduce((a, e) => a + (Number(e.amountCents) || 0), 0); }
+
+  function monthTotals(ym) {
+    const items = expensesForMonth(ym);
+    const total = sumCents(items);
+    const byNecessity = { indispensable: 0, besoin: 0, dispensable: 0 };
+    const byDomain = { PRO: 0, PERSO: 0 };
+    const byCategory = {};
+    for (const e of items) {
+      byNecessity[e.necessity] = (byNecessity[e.necessity] || 0) + e.amountCents;
+      byDomain[e.domain] = (byDomain[e.domain] || 0) + e.amountCents;
+      byCategory[e.categoryId] = (byCategory[e.categoryId] || 0) + e.amountCents;
+    }
+    return { items, total, byNecessity, byDomain, byCategory };
+  }
+
+  function prestationMetrics(p) {
+    const spent = sumCents(expensesForPrestation(p.id));
+    const deposit = Number(p.depositCents) || 0;
+    const total = Number(p.totalCents) || 0;
+    const budget = Number(p.budgetCents) || 0;
+    const remainingOnDeposit = deposit - spent;
+    const ratio = deposit > 0 ? (spent / deposit) * 100 : (budget > 0 ? (spent / budget) * 100 : 0);
+    const margin = total - spent;
+    const remainingToBill = total - deposit; // simple: total - acompte (encaissements avancés v1.2)
+    let level = 'ok';
+    if (ratio >= THRESHOLDS.over) level = 'over';
+    else if (ratio >= THRESHOLDS.danger) level = 'danger';
+    else if (ratio >= THRESHOLDS.warn) level = 'warn';
+    return { spent, deposit, total, budget, remainingOnDeposit, ratio, margin, remainingToBill, level };
+  }
+
+  function prestationRemaining(prestationId) {
+    const p = getPrestation(prestationId);
+    if (!p) return null;
+    const m = prestationMetrics(p);
+    const remaining = (m.deposit > 0 ? m.remainingOnDeposit : (m.budget > 0 ? (m.budget - m.spent) : (m.total - m.spent)));
+    return { prestation: p, metrics: m, remaining };
+  }
+
+  function budgetForMonth(ym) {
+    // global budget + sum of envelopes (envelopes are informative; global is the main cap)
+    const envs = state.envelopes.filter(e => e.month === ym);
+    const envTotal = sumCents(envs.map(e => ({ amountCents: e.amountCents })));
+    const monthOverride = state.settings.monthlyBudgets && typeof state.settings.monthlyBudgets[ym] === 'number'
+      ? state.settings.monthlyBudgets[ym]
+      : null;
+    const defaultBudget = Number(state.settings.defaultMonthlyBudgetCents) || Number(state.settings.monthlyBudgetCents) || 0;
+    const globalBudget = monthOverride !== null ? monthOverride : defaultBudget;
+    const isOverride = monthOverride !== null;
+    return { envs, envTotal, globalBudget, effective: globalBudget > 0 ? globalBudget : envTotal, isOverride, defaultBudget, monthOverride };
+  }
+
+  // ---------- RENDERING ----------
+  const $ = (id) => document.getElementById(id);
+  const qsa = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
+
+  function showToast(message, type = 'info') {
+    const container = $('toastContainer');
+    const el = document.createElement('div');
+    el.className = 'toast ' + (type === 'error' ? 'error' : type === 'success' ? 'success' : '');
+    el.textContent = message;
+    container.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; }, 2600);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  function navigate(page, opts = {}) {
+    const push = opts.push !== false;
+    const scroll = opts.scroll !== false;
+    if (push && currentPage && currentPage !== page) {
+      navHistory.push(currentPage);
+      if (navHistory.length > 30) navHistory.shift();
+    }
+    currentPage = page;
+    qsa('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+    // bottom nav: highlight "Plus" when on secondary pages
+    const morePages = ['prestations','depenses','prix','analyse','plus'];
+    const navActive = morePages.includes(page) ? 'plus' : page;
+    qsa('.nav-item[data-page]').forEach(btn => btn.classList.toggle('active', btn.dataset.page === navActive));
+
+    const sub = { home: 'Suivi des dépenses & prestations', prestations: 'Acompte, dépenses et marge', depenses: 'Toutes les dépenses', courses: 'Préparer les achats et respecter le budget', prix: 'Historique des prix de référence', budget: 'Enveloppes et répartition', analyse: 'Comparer les dépenses, budgets et prix', plus: 'Outils, données et réglages' };
+    $('topbarSubtitle').textContent = sub[page] || sub.home;
+    updateBackButton();
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+    render();
+  }
+
+  function goBack() {
+    // close topmost modal first
+    const open = qsa('.modal-overlay.open');
+    if (open.length) { closeModal(open[open.length - 1].id); return; }
+    if (navHistory.length) {
+      const prev = navHistory.pop();
+      navigate(prev, { push: false });
+      return;
+    }
+    if (currentPage !== 'home') navigate('home', { push: false });
+  }
+
+  function updateBackButton() {
+    const btn = $('btnBack');
+    if (!btn) return;
+    const show = navHistory.length > 0 || currentPage !== 'home';
+    btn.classList.toggle('visible', show);
+  }
+
+  function render() {
+    renderMonthLabel();
+    renderHome();
+    renderPrestations();
+    renderExpenses();
+    renderShopping();
+    renderPrices();
+    renderBudget();
+    renderAnalysis();
+    renderPriceAnalysis();
+    renderCategorySelects();
+    renderPrestationSelects();
+    renderDatalists();
+    updateStorageInfo();
+  }
+
+  function renderMonthLabel() {
+    $('monthLabel').textContent = monthLabelFR(currentMonth);
+    $('envelopeMonthLabel').textContent = monthLabelFR(currentMonth);
+    const mlb = $('monthLabelBudget');
+    if (mlb) mlb.textContent = monthLabelFR(currentMonth);
+  }
+
+  function renderHome() {
+    const t = monthTotals(currentMonth);
+    const b = budgetForMonth(currentMonth);
+
+    $('kpiSpent').textContent = formatEUR(t.total);
+    const spentMeta = t.items.length + ' dépense' + (t.items.length > 1 ? 's' : '');
+    $('kpiSpentMeta').textContent = spentMeta;
+
+    $('kpiBudget').textContent = b.effective > 0 ? formatEUR(b.effective) : '—';
+    if (b.globalBudget > 0) {
+      $('kpiBudgetMeta').textContent = b.isOverride ? 'Budget spécifique à ce mois' : 'Budget par défaut appliqué';
+    } else {
+      $('kpiBudgetMeta').textContent = b.envTotal > 0 ? 'Somme des enveloppes' : 'Définir un budget dans Réglages';
+    }
+
+    const remaining = b.effective - t.total;
+    const days = daysRemainingInMonth(currentMonth);
+    if (b.effective > 0) {
+      const perDay = Math.round(remaining / Math.max(1, days));
+      $('kpiPerDay').textContent = formatEUR(perDay);
+      $('kpiPerDayMeta').textContent = (remaining >= 0 ? formatEUR(remaining) + ' restants' : 'Dépassement de ' + formatEUR(Math.abs(remaining))) + ' · ' + days + ' j restants';
+      $('kpiPerDay').style.color = remaining < 0 ? 'var(--danger)' : 'var(--red)';
+    } else {
+      $('kpiPerDay').textContent = '—';
+      $('kpiPerDayMeta').textContent = 'Définis un budget mensuel';
+      $('kpiPerDay').style.color = '';
+    }
+
+    const disp = t.byNecessity.dispensable || 0;
+    $('kpiDispensable').textContent = formatEUR(disp);
+    const dispPct = t.total > 0 ? Math.round((disp / t.total) * 100) : 0;
+    $('kpiDispensableMeta').textContent = t.total > 0 ? dispPct + ' % du total du mois' : 'Sur le mois sélectionné';
+
+    renderDonut(t);
+    renderAlerts();
+    renderRecentExpenses(t);
+  }
+
+  function renderDonut(t) {
+    const total = t.total || 0;
+    const parts = [
+      { key: 'indispensable', value: t.byNecessity.indispensable || 0 },
+      { key: 'besoin',        value: t.byNecessity.besoin || 0 },
+      { key: 'dispensable',   value: t.byNecessity.dispensable || 0 }
+    ];
+    // donut circumference in SVG units with r=15.9155 => C = 100
+    const C = 100;
+    let offset = 25; // start at top
+    const segs = {
+      indispensable: document.querySelector('.seg-indispensable'),
+      besoin: document.querySelector('.seg-besoin'),
+      dispensable: document.querySelector('.seg-dispensable')
+    };
+    parts.forEach(p => {
+      const pct = total > 0 ? (p.value / total) * 100 : 0;
+      const seg = segs[p.key];
+      seg.setAttribute('stroke-dasharray', pct.toFixed(3) + ' ' + (C - pct).toFixed(3));
+      seg.setAttribute('stroke-dashoffset', offset.toFixed(3));
+      offset -= pct;
+    });
+    $('donutCenterValue').textContent = formatEUR(total, { compact: true });
+    $('necessityTotal').textContent = total > 0 ? formatEUR(total) : 'Aucune dépense';
+
+    $('necessityLegend').innerHTML = parts.map(p => {
+      const pct = total > 0 ? Math.round((p.value / total) * 100) : 0;
+      const meta = NECESSITY[p.key];
+      return `
+        <div class="legend-block">
+          <div class="legend-row">
+            <span class="legend-dot ${meta.class}"></span>
+            <span class="legend-name">${meta.label}</span>
+            <span class="legend-value">${formatEUR(p.value)}</span>
+            <span class="legend-pct">${pct} %</span>
+          </div>
+          <div class="legend-bar-track"><div class="legend-bar ${meta.class}" style="width:${pct}%"></div></div>
+        </div>`;
+    }).join('');
+  }
+
+  function renderAlerts() {
+    const active = state.prestations
+      .map(p => ({ p, m: prestationMetrics(p) }))
+      .filter(x => x.m.deposit > 0 && x.m.ratio >= THRESHOLDS.warn && x.p.status !== 'payee');
+
+    $('alertCount').textContent = String(active.length);
+    const container = $('alertsList');
+
+    if (active.length === 0) {
+      container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><div>Aucune alerte</div><p>Les acomptes des prestations en cours sont sous contrôle.</p></div>`;
+      return;
+    }
+
+    const levelLabel = { warn: 'Vigilance 70 %', danger: 'Danger 90 %', over: 'Dépassement 100 %' };
+    const icon = { warn: '!', danger: '!', over: '×' };
+    container.innerHTML = active
+      .sort((a, b) => b.m.ratio - a.m.ratio)
+      .map(({ p, m }) => {
+        const over = m.spent - m.deposit;
+        const text = over > 0
+          ? `Dépassement de ${formatEUR(over)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`
+          : `Il reste ${formatEUR(m.remainingOnDeposit)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`;
+        return `
+          <div class="alert-item ${m.level}" data-open-prestation="${p.id}" role="button" tabindex="0">
+            <div class="alert-icon">${icon[m.level]}</div>
+            <div class="alert-body">
+              <div class="alert-title">${escapeHTML(p.name)} <span class="pill ${m.level}" style="margin-left:6px">${levelLabel[m.level]}</span></div>
+              <div class="alert-text">${text}</div>
+            </div>
+          </div>`;
+      }).join('');
+
+    container.querySelectorAll('[data-open-prestation]').forEach(el => {
+      el.addEventListener('click', () => openPrestationDetail(el.dataset.openPrestation));
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openPrestationDetail(el.dataset.openPrestation); });
+    });
+  }
+
+  function renderRecentExpenses(t) {
+    const container = $('recentExpenses');
+    const items = t.items.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id)).slice(0, 6);
+    if (items.length === 0) {
+      container.innerHTML = `<div class="empty-state"><div class="empty-icon">+</div><div>Aucune dépense ce mois</div><p>Ajoute ta première dépense avec le bouton +.</p></div>`;
+      return;
+    }
+    container.innerHTML = items.map(expenseRowHTML).join('');
+    bindExpenseRowClicks(container);
+  }
+
+  function expenseRowHTML(e) {
+    const cat = getCategory(e.categoryId);
+    const dm = dayMonthParts(e.date);
+    const p = e.prestationId ? getPrestation(e.prestationId) : null;
+    const metaParts = [`<span>${escapeHTML(cat.name)}</span>`];
+    if (p) metaParts.push('<span class="dot"></span><span>Prestation: ' + escapeHTML(p.name) + '</span>');
+    else metaParts.push('<span class="dot"></span><span>' + (e.domain === 'PRO' ? 'Pro' : 'Perso') + '</span>');
+    if (e.store) metaParts.push('<span class="dot"></span><span>' + escapeHTML(e.store) + '</span>');
+    const n = NECESSITY[e.necessity] || NECESSITY.besoin;
+    const ref = (e.refPrice && e.refUnit) ? `<div class="expense-meta" style="margin-top:4px"><span style="color:#8a5a4a">${escapeHTML(formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2))} €/${escapeHTML(e.refUnit)}</span>${e.qty ? '<span class="dot"></span><span>' + escapeHTML(String(e.qty)) + ' ' + escapeHTML(e.unit || '') + '</span>' : ''}</div>` : '';
+    return `
+      <div class="expense-item" data-edit-expense="${e.id}" role="button" tabindex="0">
+        <div class="expense-date-col">
+          <span class="expense-day">${dm.day}</span>
+          <span class="expense-mon">${dm.mon}</span>
+        </div>
+        <div class="expense-main">
+          <div class="expense-label">${escapeHTML(e.label)}</div>
+          <div class="expense-meta">${metaParts.join('')}</div>
+          ${ref}
+        </div>
+        <div class="expense-right">
+          <div class="expense-amount">-${formatEUR(e.amountCents)}</div>
+          <div class="necessity-tag ${n.class}"><span class="n-dot"></span>${n.label}</div>
+        </div>
+      </div>`;
+  }
+
+  function bindExpenseRowClicks(container) {
+    container.querySelectorAll('[data-edit-expense]').forEach(el => {
+      const open = () => openExpenseModal(el.dataset.editExpense);
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    });
+  }
+
+  // ---------- PRESTATIONS PAGE ----------
+  function renderPrestations() {
+    const container = $('prestationsList');
+    const filter = prestationFilter;
+    let items = state.prestations.slice();
+    if (filter !== 'all') items = items.filter(p => p.status === filter);
+
+    // sort: en_cours first, then devis, livree, payee, then date desc
+    const order = { en_cours: 0, devis: 1, livree: 2, payee: 3 };
+    items.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9) || (b.date || '').localeCompare(a.date || ''));
+
+    if (items.length === 0) {
+      container.innerHTML = `<div class="panel" style="grid-column:1/-1"><div class="empty-state"><div class="empty-icon">📋</div><div>Aucune prestation</div><p>Crée une prestation pour suivre l'acompte et les dépenses associées.</p></div></div>`;
+      return;
+    }
+
+    container.innerHTML = items.map(p => {
+      const m = prestationMetrics(p);
+      const st = STATUS[p.status] || STATUS.en_cours;
+      const gaugePct = m.deposit > 0 ? (m.spent / m.deposit) * 100 : (m.budget > 0 ? (m.spent / m.budget) * 100 : 0);
+      const gaugeWidth = clamp(gaugePct, 0, 100);
+      const gaugeClass = m.level === 'ok' ? '' : m.level;
+      const ratioLabel = (m.deposit > 0 || m.budget > 0) ? Math.round(gaugePct) + ' %' : '—';
+      const basis = m.deposit > 0 ? 'de l\'acompte' : (m.budget > 0 ? 'du budget prévu' : 'aucun plafond défini');
+      const overText = m.deposit > 0 && m.spent > m.deposit
+        ? `<span class="over-text">Dépassement ${formatEUR(m.spent - m.deposit)}</span>`
+        : (m.deposit > 0 ? `<span>Reste ${formatEUR(Math.max(0, m.remainingOnDeposit))}</span>` : '<span></span>');
+      const marginClass = m.margin < 0 ? 'neg' : (m.total > 0 ? 'pos' : '');
+
+      return `
+        <article class="prestation-card" data-open-prestation="${p.id}" role="button" tabindex="0">
+          <div class="prestation-card-top">
+            <div style="min-width:0">
+              <div class="prestation-name">${escapeHTML(p.name)}</div>
+              <div class="prestation-client">${escapeHTML(p.client || 'Client non renseigné')}${p.date ? ' · ' + escapeHTML(formatDateShort(p.date)) : ''}</div>
+            </div>
+            <span class="status-pill ${st.class}">${st.label}</span>
+          </div>
+
+          <div class="gauge-block">
+            <div class="gauge-head">
+              <span class="gauge-head-label">Dépenses / ${basis}</span>
+              <span class="gauge-head-value">${formatEUR(m.spent)} <span style="color:#a8a19c;font-weight:500">/ ${formatEUR(m.deposit > 0 ? m.deposit : m.budget)}</span></span>
+            </div>
+            <div class="gauge-track">
+              <div class="gauge-fill ${gaugeClass}" style="width:${gaugeWidth}%"></div>
+            </div>
+            <div class="gauge-meta">
+              <span>${ratioLabel} consommé</span>
+              ${overText}
+            </div>
+          </div>
+
+          <div class="prestation-figures">
+            <div>
+              <span class="fig-label">Acompte</span>
+              <span class="fig-value">${m.deposit > 0 ? formatEUR(m.deposit) : '—'}</span>
+            </div>
+            <div>
+              <span class="fig-label">Marge</span>
+              <span class="fig-value ${marginClass}">${m.total > 0 ? formatEUR(m.margin) : '—'}</span>
+            </div>
+            <div>
+              <span class="fig-label">À facturer</span>
+              <span class="fig-value">${m.total > 0 ? formatEUR(Math.max(0, m.remainingToBill)) : '—'}</span>
+            </div>
+          </div>
+
+          <div class="prestation-footer">
+            <span>${expensesForPrestation(p.id).length} dépense(s) liée(s)</span>
+            <span style="color:var(--red);font-weight:600">Voir le détail →</span>
+          </div>
+        </article>`;
+    }).join('');
+
+    container.querySelectorAll('[data-open-prestation]').forEach(el => {
+      const open = () => openPrestationDetail(el.dataset.openPrestation);
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    });
+  }
+
+  // ---------- EXPENSES PAGE ----------
+  function renderExpenses() {
+    const container = $('expensesList');
+    const q = normalizeName($('expenseSearch').value || '');
+    const domain = $('filterDomain').value;
+    const necessity = $('filterNecessity').value;
+    const cat = $('filterCategory').value;
+    const prest = $('filterPrestation').value;
+
+    let items = state.expenses.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id));
+    // default to current month? No, show all but month filter is on home; better show current month by default via a simple rule: keep all, but summary reflects filtered. 
+    // Actually user expects to see expenses; let's filter to current month by default when no other filters? We'll add month context via global currentMonth in summary but list shows current month unless search/filters pick others.
+    items = items.filter(e => monthKey(e.date) === currentMonth);
+
+    if (q) {
+      items = items.filter(e => {
+        const hay = [e.label, e.product, e.store, e.note, getCategory(e.categoryId).name, (getPrestation(e.prestationId) || {}).name || ''].join(' ').toLowerCase();
+        return hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q);
+      });
+    }
+    if (domain !== 'all') items = items.filter(e => e.domain === domain);
+    if (necessity !== 'all') items = items.filter(e => e.necessity === necessity);
+    if (cat !== 'all') items = items.filter(e => e.categoryId === cat);
+    if (prest !== 'all') {
+      if (prest === '_none') items = items.filter(e => !e.prestationId);
+      else items = items.filter(e => e.prestationId === prest);
+    }
+
+    const total = sumCents(items);
+    const disp = sumCents(items.filter(e => e.necessity === 'dispensable'));
+    $('expenseSummary').innerHTML = `
+      <span><strong>${items.length}</strong> dépense(s)</span>
+      <span class="sep">•</span>
+      <span>Total : <strong>${formatEUR(total)}</strong></span>
+      <span class="sep">•</span>
+      <span>Dont dispensable : <strong style="color:#c44f3a">${formatEUR(disp)}</strong></span>
+      <span class="sep">•</span>
+      <span class="muted">Mois : ${escapeHTML(monthLabelFR(currentMonth))}</span>
+    `;
+
+    if (items.length === 0) {
+      container.innerHTML = `<div class="panel"><div class="empty-state"><div class="empty-icon">∅</div><div>Aucune dépense trouvée</div><p>Modifie les filtres ou ajoute une dépense.</p></div></div>`;
+      return;
+    }
+    container.innerHTML = `<div class="panel" style="padding:8px 16px">${items.map(expenseRowHTML).join('')}</div>`;
+    bindExpenseRowClicks(container);
+  }
+
+  // ---------- PRICES PAGE ----------
+  function renderPrices() {
+    const container = $('priceList');
+    // group expenses + price observations that have a ref price and a product name
+    const priced = state.expenses
+      .filter(e => e.refPrice && e.refUnit && e.product)
+      .slice()
+      .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+    if (priced.length === 0) {
+      container.innerHTML = `<div class="panel" style="grid-column:1/-1"><div class="empty-state"><div class="empty-icon">🏷</div><div>Aucun prix suivi</div><p>Ajoute une dépense avec quantité/produit, ou un relevé de prix (sans impact budget), pour suivre l'évolution.</p></div></div>`;
+      return;
+    }
+
+    const groups = new Map();
+    for (const e of priced) {
+      const key = normalizeName(e.product) + '||' + (e.refUnit || '');
+      if (!groups.has(key)) groups.set(key, { product: e.product, refUnit: e.refUnit, items: [] });
+      groups.get(key).items.push(e);
+    }
+
+    const cards = Array.from(groups.values()).sort((a, b) => a.product.localeCompare(b.product, 'fr'));
+    container.innerHTML = cards.map(g => {
+      const items = g.items.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+      const latest = items[0];
+      const prev = items[1];
+      let deltaHTML = `<span class="price-delta flat">1 relevé</span>`;
+      if (prev) {
+        const diff = latest.refPrice - prev.refPrice;
+        const pct = prev.refPrice > 0 ? (diff / prev.refPrice) * 100 : 0;
+        if (Math.abs(pct) < 0.5) {
+          deltaHTML = `<span class="price-delta flat">Stable</span>`;
+        } else if (diff > 0) {
+          deltaHTML = `<span class="price-delta up">▲ +${formatNumberFR(pct, 1)} %</span>`;
+        } else {
+          deltaHTML = `<span class="price-delta down">▼ ${formatNumberFR(pct, 1)} %</span>`;
+        }
+      }
+
+      const min = items.reduce((m, e) => Math.min(m, e.refPrice), Infinity);
+      const max = items.reduce((m, e) => Math.max(m, e.refPrice), -Infinity);
+
+      const history = items.slice(0, 5).map(e => {
+        const obs = isPriceObservation(e);
+        const badge = obs ? '<span class="source-badge obs">Relevé</span>' : '<span class="source-badge buy">Achat</span>';
+        const action = obs ? ` data-edit-priceobs="${e.id}" role="button" tabindex="0"` : '';
+        return `
+        <div class="price-hist-row ${obs ? 'clickable' : ''}"${action}>
+          <span>${escapeHTML(formatDateShort(e.date))}${e.store ? ' · ' + escapeHTML(e.store) : ''} ${badge}</span>
+          <span>${formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2)} €/${escapeHTML(e.refUnit)}${e.qty ? ' <span style="color:#a8a19c">(' + escapeHTML(String(e.qty)) + ' ' + escapeHTML(e.unit || '') + ')</span>' : ''}</span>
+        </div>`;
+      }).join('');
+
+      return `
+        <article class="price-card">
+          <div class="price-card-top">
+            <div style="min-width:0">
+              <div class="price-product">${escapeHTML(g.product)}</div>
+              <div class="price-store">${escapeHTML(latest.store || 'Enseigne non renseignée')} · ${items.length} relevé(s)</div>
+            </div>
+            <div style="text-align:right">
+              <div class="price-ref">${formatNumberFR(latest.refPrice, latest.refPrice < 1 ? 3 : 2)} €<span class="price-ref-unit">/${escapeHTML(g.refUnit)}</span></div>
+              <div style="margin-top:6px">${deltaHTML}</div>
+            </div>
+          </div>
+          <div class="price-history">
+            <div class="price-hist-row"><span>Min / Max observé</span><span>${formatNumberFR(min, min < 1 ? 3 : 2)} € — ${formatNumberFR(max, max < 1 ? 3 : 2)} € / ${escapeHTML(g.refUnit)}</span></div>
+            ${history}
+          </div>
+        </article>`;
+    }).join('');
+
+    container.querySelectorAll('[data-edit-priceobs]').forEach(el => {
+      const open = () => openPriceObsModal(el.dataset.editPriceobs);
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    });
+  }
+
+  // ---------- BUDGET PAGE ----------
+  function renderBudgetGlobal(b) {
+    const monthName = monthLabelFR(currentMonth);
+    const nameEl = $('budgetMonthName');
+    if (nameEl) nameEl.textContent = monthName;
+    const pill = $('budgetMonthPill');
+    if (pill) pill.textContent = b.isOverride ? 'Exception ce mois' : 'Budget par défaut';
+    const input = $('monthlyBudgetInput');
+    if (input) {
+      const v = b.isOverride ? b.monthOverride : b.defaultBudget;
+      input.value = v ? formatAmountInput(v) : '';
+    }
+    const hint = $('budgetGlobalHint');
+    if (hint) {
+      if (b.isOverride) {
+        hint.innerHTML = `Ce mois utilise un budget spécifique de <strong>${escapeHTML(formatEUR(b.monthOverride || 0))}</strong>. Budget par défaut : ${escapeHTML(formatEUR(b.defaultBudget || 0))}.`;
+      } else {
+        hint.innerHTML = b.defaultBudget > 0
+          ? `Budget par défaut appliqué : <strong>${escapeHTML(formatEUR(b.defaultBudget))}</strong>. Tu peux modifier ce mois sans changer le défaut.`
+          : `Aucun budget global défini. Saisis un montant puis applique-le à ce mois ou définis-le par défaut.`;
+      }
+    }
+  }
+
+  function renderRecurring() {
+    const container = $('recurringList');
+    if (!container) return;
+    if (!state.recurring.length) {
+      container.innerHTML = `<div class="empty-state" style="padding:14px 0"><div>Aucun abonnement/crédit</div><p>Ajoute un abonnement ou un crédit pour suivre les échéances.</p></div>`;
+      return;
+    }
+    const items = state.recurring.slice().sort((a,b) => (a.dayOfMonth||1)-(b.dayOfMonth||1) || (a.label||'').localeCompare(b.label||'','fr'));
+    container.innerHTML = items.map(r => {
+      const cat = getCategory(r.categoryId);
+      const type = r.type === 'credit' ? 'Crédit' : 'Abonnement';
+      const period = [r.startDate ? formatDateShort(r.startDate) : null, r.endDate ? formatDateShort(r.endDate) : null].filter(Boolean).join(' → ');
+      const next = (function(){
+        if (r.endDate && r.endDate < todayISO()) return 'Terminé';
+        const d = new Date(); d.setDate(1);
+        const ym = currentMonth;
+        const day = Math.min(28, Math.max(1, Number(r.dayOfMonth)||1));
+        return `Échéance: ${String(day).padStart(2,'0')}/${ym.slice(5,7)}`;
+      })();
+      const active = r.active === false ? '<span class="pill muted">Inactif</span>' : '<span class="pill good">Actif</span>';
+      return `<div class="recurring-item">
+        <div class="recurring-main">
+          <div class="recurring-name">${escapeHTML(r.label || 'Sans nom')}</div>
+          <div class="recurring-meta">${escapeHTML(type)} · ${escapeHTML(cat.name)} · ${escapeHTML(period || 'Période non définie')} · ${escapeHTML(next)}</div>
+        </div>
+        <div class="recurring-amount">${formatEUR(r.amountCents || 0)}</div>
+        <div class="recurring-actions">
+          ${active}
+          <button class="icon-btn tiny" data-edit-recurring="${r.id}" title="Modifier" aria-label="Modifier">✎</button>
+        </div>
+      </div>`;
+    }).join('');
+    container.querySelectorAll('[data-edit-recurring]').forEach(btn => btn.addEventListener('click', () => openRecurringModal(btn.dataset.editRecurring)));
+  }
+
+  function renderBudget() {
+    const b = budgetForMonth(currentMonth);
+    const t = monthTotals(currentMonth);
+    renderBudgetGlobal(b);
+    renderRecurring();
+    const container = $('envelopesList');
+
+    if (b.envs.length === 0) {
+      container.innerHTML = `<div class="empty-state"><div class="empty-icon">💶</div><div>Aucune enveloppe pour ce mois</div><p>Crée des enveloppes par catégorie (Alimentation, Carburant…) pour suivre tes plafonds.</p></div>`;
+    } else {
+      container.innerHTML = b.envs.map(env => {
+        const cat = getCategory(env.categoryId);
+        const spent = t.byCategory[env.categoryId] || 0;
+        const budget = Number(env.amountCents) || 0;
+        const pct = budget > 0 ? (spent / budget) * 100 : 0;
+        const width = clamp(pct, 0, 100);
+        const level = pct >= 100 ? 'over' : pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : 'ok';
+        const pctClass = pct >= 100 ? 'over' : '';
+        return `
+          <div class="envelope-item">
+            <div>
+              <div class="envelope-name">${escapeHTML(cat.name)}</div>
+              <div class="envelope-amounts">${formatEUR(spent)} dépensés sur ${formatEUR(budget)}</div>
+            </div>
+            <div class="envelope-bar-wrap">
+              <div class="gauge-track">
+                <div class="gauge-fill ${level === 'ok' ? '' : level}" style="width:${width}%"></div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px">
+              <div class="envelope-pct ${pctClass}">${Math.round(pct)} %</div>
+              <div class="envelope-actions">
+                <button class="icon-btn tiny" data-edit-envelope="${env.id}" title="Modifier" aria-label="Modifier">✎</button>
+              </div>
+            </div>
+          </div>`;
+      }).join('');
+
+      container.querySelectorAll('[data-edit-envelope]').forEach(btn => {
+        btn.addEventListener('click', () => openEnvelopeModal(btn.dataset.editEnvelope));
+      });
+    }
+
+    // domain split
+    const pro = t.byDomain.PRO || 0;
+    const perso = t.byDomain.PERSO || 0;
+    const domTotal = pro + perso;
+    const proPct = domTotal > 0 ? (pro / domTotal) * 100 : 0;
+    const persoPct = domTotal > 0 ? (perso / domTotal) * 100 : 0;
+    $('domainSplit').innerHTML = `
+      <div class="split-row">
+        <div class="split-head"><span class="split-label">Pro (prestations / activité)</span><span class="split-value">${formatEUR(pro)}</span></div>
+        <div class="split-track"><div class="split-bar pro" style="width:${proPct}%"></div></div>
+      </div>
+      <div class="split-row">
+        <div class="split-head"><span class="split-label">Perso</span><span class="split-value">${formatEUR(perso)}</span></div>
+        <div class="split-track"><div class="split-bar perso" style="width:${persoPct}%"></div></div>
+      </div>
+      <div style="font-size:12px;color:var(--ink-faint);margin-top:4px">Total du mois : ${formatEUR(domTotal)} · ${formatNumberFR(proPct, 0)} % pro / ${formatNumberFR(persoPct, 0)} % perso</div>
+    `;
+
+    // category breakdown
+    const catRows = Object.entries(t.byCategory)
+      .map(([id, amount]) => ({ id, amount, name: getCategory(id).name }))
+      .sort((a, b) => b.amount - a.amount);
+    const maxCat = catRows.length ? catRows[0].amount : 1;
+    $('categoryBreakdown').innerHTML = catRows.length ? catRows.map(r => `
+      <div class="cat-row">
+        <div class="cat-name" title="${escapeHTML(r.name)}">${escapeHTML(r.name)}</div>
+        <div class="cat-track"><div class="cat-bar" style="width:${(r.amount / maxCat) * 100}%"></div></div>
+        <div class="cat-amount">${formatEUR(r.amount)}</div>
+      </div>`).join('') : `<div class="empty-state" style="padding:12px 0">Aucune dépense sur ce mois.</div>`;
+  }
+
+  // ---------- SHOPPING LISTS ----------
+  function getShoppingListById(id) { return state.shoppingLists.find(l => l.id === id) || null; }
+  function shoppingListTotalCents(list) { return (list.items || []).reduce((s, it) => s + ((Number(it.priceCents)||0) * (Number(it.qty)||1)), 0); }
+  function shoppingListCheckedTotalCents(list) { return (list.items || []).filter(it => it.checked).reduce((s, it) => s + ((Number(it.priceCents)||0) * (Number(it.qty)||1)), 0); }
+
+  function renderShopping() {
+    const lists = state.shoppingLists.slice().sort((a,b) => (b.createdAt||'').localeCompare(a.createdAt||''));
+    const listWrap = $('shoppingLists');
+    $('shoppingListsCount').textContent = String(lists.length);
+    if (!lists.length) {
+      currentShoppingListId = null;
+      listWrap.innerHTML = `<div class="empty-state" style="padding:12px 0"><div>Aucune liste</div><p>Crée une liste pour préparer tes achats.</p></div>`;
+    } else {
+      if (!currentShoppingListId || !lists.some(l => l.id === currentShoppingListId)) currentShoppingListId = lists[0].id;
+      listWrap.innerHTML = lists.map(l => {
+        const active = l.id === currentShoppingListId ? ' active' : '';
+        const metaParts = [];
+        if (l.month) metaParts.push(monthLabelFR(l.month));
+        if (l.prestationId) { const p = getPrestation(l.prestationId); if (p) metaParts.push(p.name); }
+        metaParts.push(`${(l.items||[]).length} article(s)`);
+        return `<button class="shopping-list-item${active}" data-shopping-list="${l.id}">
+          <div class="name">${escapeHTML(l.name || 'Liste')}</div>
+          <div class="meta">${escapeHTML(metaParts.join(' · '))}</div>
+        </button>`;
+      }).join('');
+      listWrap.querySelectorAll('[data-shopping-list]').forEach(btn => btn.addEventListener('click', () => { currentShoppingListId = btn.dataset.shoppingList; renderShopping(); }));
+    }
+
+    const list = currentShoppingListId ? getShoppingListById(currentShoppingListId) : null;
+    const title = $('shoppingListTitle');
+    const meta = $('shoppingListMeta');
+    const actions = $('shoppingDetailActions');
+    const budgetBox = $('shoppingBudgetBox');
+    const addBar = $('shoppingAddBar');
+    const addHint = $('shoppingAddHint');
+    const itemsWrap = $('shoppingItems');
+    const footer = $('shoppingFooter');
+
+    if (!list) {
+      title.textContent = 'Aucune liste sélectionnée';
+      meta.textContent = 'Crée une liste pour préparer un achat (perso ou prestation).';
+      actions.style.display = 'none';
+      budgetBox.style.display = 'none';
+      addBar.style.display = 'none';
+      addHint.style.display = 'none';
+      footer.style.display = 'none';
+      itemsWrap.innerHTML = `<div class="empty-state" style="padding:18px 0">Sélectionne ou crée une liste.</div>`;
+      return;
+    }
+
+    const parts = [];
+    if (list.month) parts.push(monthLabelFR(list.month));
+    if (list.domain === 'PRO') parts.push('Pro'); else parts.push('Perso');
+    if (list.prestationId) { const p = getPrestation(list.prestationId); parts.push('Prestation: ' + (p ? p.name : '—')); }
+    title.textContent = list.name || 'Liste';
+    meta.textContent = parts.join(' · ') || '—';
+    actions.style.display = '';
+    addBar.style.display = '';
+    addHint.style.display = '';
+
+    // budget box
+    let budgetLines = [];
+    if (list.prestationId) {
+      const pr = prestationRemaining(list.prestationId);
+      if (pr) {
+        const listTotal = shoppingListTotalCents(list);
+        const after = pr.remaining - listTotal;
+        budgetLines.push(`<div class="shopping-budget-line"><span>Acompte restant (${escapeHTML(pr.prestation.name)})</span><span>${formatEUR(pr.remaining)}</span></div>`);
+        budgetLines.push(`<div class="shopping-budget-line"><span>Total estimé liste</span><span>${formatEUR(listTotal)}</span></div>`);
+        budgetLines.push(`<div class="shopping-budget-line ${after < 0 ? 'bad' : 'good'}"><span>Après liste</span><span>${formatEUR(after)}</span></div>`);
+      }
+    }
+    if (list.month) {
+      const b = budgetForMonth(list.month);
+      const t = monthTotals(list.month);
+      const remaining = b.effective - t.total;
+      const listTotal = shoppingListTotalCents(list);
+      const after = remaining - listTotal;
+      budgetLines.push(`<div class="shopping-budget-line"><span>Budget restant (${escapeHTML(monthLabelFR(list.month))})</span><span>${formatEUR(remaining)}</span></div>`);
+      budgetLines.push(`<div class="shopping-budget-line"><span>Total estimé liste</span><span>${formatEUR(listTotal)}</span></div>`);
+      budgetLines.push(`<div class="shopping-budget-line ${after < 0 ? 'bad' : 'good'}"><span>Après liste (mois)</span><span>${formatEUR(after)}</span></div>`);
+    }
+    if (budgetLines.length) { budgetBox.style.display = ''; budgetBox.innerHTML = budgetLines.join(''); }
+    else { budgetBox.style.display = 'none'; budgetBox.innerHTML = ''; }
+
+    // items
+    const items = list.items || [];
+    if (!items.length) {
+      itemsWrap.innerHTML = `<div class="empty-state" style="padding:18px 0">Aucun article. Ajoute un produit ci-dessus.</div>`;
+    } else {
+      itemsWrap.innerHTML = items.map(it => {
+        const qty = it.qty ? `${String(it.qty).replace('.', ',')} ${escapeHTML(it.unit || '')}`.trim() : '';
+        const price = it.priceCents ? formatEUR(it.priceCents) : '<span class="muted">Prix ?</span>';
+        const lineTotal = (it.priceCents && it.qty) ? formatEUR(Math.round(it.priceCents * Number(it.qty))) : (it.priceCents ? formatEUR(it.priceCents) : '');
+        const unavail = it.unavailable ? '<span class="pill muted" style="margin-left:6px">Indisponible</span>' : '';
+        const checkedClass = it.checked ? ' checked' : '';
+        return `<div class="shopping-item${checkedClass}" data-shop-item="${it.id}">
+          <label class="shopping-check"><input type="checkbox" data-shop-toggle="${it.id}" ${it.checked ? 'checked' : ''}></label>
+          <div class="shopping-item-main">
+            <div class="shopping-item-name">${escapeHTML(it.name || 'Article')}${unavail}</div>
+            <div class="shopping-item-meta">${escapeHTML(NECESSITY[it.necessity]?.label || '')}${qty ? ' · ' + qty : ''}${lineTotal ? ' · ' + lineTotal : ''}</div>
+          </div>
+          <div class="shopping-item-price">${price}</div>
+          <div class="shopping-item-actions">
+            <button class="icon-btn tiny" data-shop-edit="${it.id}" title="Modifier" aria-label="Modifier">✎</button>
+            <button class="icon-btn tiny" data-shop-toggle-unavail="${it.id}" title="Indisponible" aria-label="Indisponible">!</button>
+            <button class="icon-btn tiny" data-shop-delete="${it.id}" title="Supprimer" aria-label="Supprimer">×</button>
+          </div>
+        </div>`;
+      }).join('');
+
+      itemsWrap.querySelectorAll('[data-shop-toggle]').forEach(el => el.addEventListener('change', () => toggleShoppingItem(list.id, el.dataset.shopToggle, el.checked)));
+      itemsWrap.querySelectorAll('[data-shop-delete]').forEach(el => el.addEventListener('click', () => deleteShoppingItem(list.id, el.dataset.shopDelete)));
+      itemsWrap.querySelectorAll('[data-shop-toggle-unavail]').forEach(el => el.addEventListener('click', () => toggleShoppingUnavailable(list.id, el.dataset.shopToggleUnavail)));
+      itemsWrap.querySelectorAll('[data-shop-edit]').forEach(el => el.addEventListener('click', () => editShoppingItemPrompt(list.id, el.dataset.shopEdit)));
+    }
+
+    const total = shoppingListTotalCents(list);
+    const checked = shoppingListCheckedTotalCents(list);
+    const missing = (list.items||[]).filter(it => !it.priceCents).length;
+    footer.style.display = '';
+    $('shoppingTotals').innerHTML = `
+      <span><strong>Total estimé :</strong> ${formatEUR(total)}</span>
+      <span><strong>Coché :</strong> ${formatEUR(checked)}</span>
+      ${missing ? `<span class="muted">${missing} sans prix</span>` : ''}`;
+  }
+
+  function openShoppingListModal(id = null) {
+    $('shoppingListForm').reset();
+    $('shoppingListId').value = '';
+    $('shoppingListModalTitle').textContent = 'Nouvelle liste de courses';
+    $('btnDeleteListModal').style.display = 'none';
+    $('shoppingListMonth').value = currentMonth;
+    $('shoppingListDomain').value = 'PERSO';
+    if (id) {
+      const l = getShoppingListById(id);
+      if (!l) return;
+      $('shoppingListModalTitle').textContent = 'Modifier la liste';
+      $('btnDeleteListModal').style.display = '';
+      $('shoppingListId').value = l.id;
+      $('shoppingListName').value = l.name || '';
+      $('shoppingListMonth').value = l.month || currentMonth;
+      $('shoppingListDomain').value = l.domain || 'PERSO';
+      if ($('shoppingListPrestation')) $('shoppingListPrestation').value = l.prestationId || '';
+    }
+    openModal('shoppingListModal');
+    setTimeout(() => $('shoppingListName').focus(), 80);
+  }
+
+  function saveShoppingListFromForm(e) {
+    e.preventDefault();
+    const id = $('shoppingListId').value.trim();
+    const name = $('shoppingListName').value.trim() || 'Liste de courses';
+    const month = $('shoppingListMonth').value || currentMonth;
+    const domain = $('shoppingListDomain').value === 'PRO' ? 'PRO' : 'PERSO';
+    const prestationId = $('shoppingListPrestation') ? $('shoppingListPrestation').value : '';
+    const payload = migrateShoppingList({
+      id: id || uid('list'),
+      name,
+      month,
+      domain: prestationId ? 'PRO' : domain,
+      prestationId,
+      items: id ? ((getShoppingListById(id) || {}).items || []) : [],
+      createdAt: id ? ((getShoppingListById(id) || {}).createdAt || new Date().toISOString()) : new Date().toISOString(),
+    });
+    if (id) {
+      const idx = state.shoppingLists.findIndex(l => l.id === id);
+      if (idx >= 0) state.shoppingLists[idx] = payload;
+      showToast('Liste modifiée.', 'success');
+    } else {
+      state.shoppingLists.push(payload);
+      currentShoppingListId = payload.id;
+      showToast('Liste créée.', 'success');
+    }
+    saveState();
+    closeModal('shoppingListModal');
+    render();
+  }
+
+  function deleteShoppingListById(id) {
+    const l = getShoppingListById(id);
+    if (!l) return;
+    if (!confirm(`Supprimer la liste « ${l.name} » ?`)) return;
+    state.shoppingLists = state.shoppingLists.filter(x => x.id !== id);
+    if (currentShoppingListId === id) currentShoppingListId = (state.shoppingLists[0] && state.shoppingLists[0].id) || null;
+    saveState();
+    closeModal('shoppingListModal');
+    render();
+    showToast('Liste supprimée.');
+  }
+
+  function addShoppingItemFromBar() {
+    const list = currentShoppingListId ? getShoppingListById(currentShoppingListId) : null;
+    if (!list) { showToast('Crée d\'abord une liste.', 'error'); return; }
+    const name = $('shopItemName').value.trim();
+    if (!name) { showToast('Nom d\'article requis.', 'error'); return; }
+    const qty = parseQty($('shopItemQty').value);
+    const unit = $('shopItemUnit').value;
+    const priceCents = parseAmountToCents($('shopItemPrice').value); // optional
+    const necessity = $('shopItemNecessity').value || 'besoin';
+    const key = normalizeName(name);
+    const existing = (list.items || []).find(it => !it.checked && normalizeName(it.name) === key && (it.unit || '') === (unit || ''));
+    if (existing) {
+      // merge: keep existing price if new is empty, add qty
+      if (qty && existing.qty) existing.qty = Number(existing.qty) + qty;
+      else if (qty && !existing.qty) existing.qty = qty;
+      if (priceCents) existing.priceCents = priceCents;
+      if (unit && !existing.unit) existing.unit = unit;
+      showToast('Article fusionné (doublon évité).', 'success');
+    } else {
+      const known = getKnownProductInfo(name);
+      list.items.push(migrateShoppingItem({
+        id: uid('sitem'),
+        name,
+        qty: qty || (known && known.qty) || null,
+        unit: unit || (known && known.unit) || '',
+        priceCents: priceCents || 0,
+        necessity,
+        categoryId: (known && known.categoryId) || 'cat_alimentation',
+        checked: false,
+        unavailable: false,
+      }));
+      showToast('Article ajouté.', 'success');
+    }
+    saveState();
+    $('shopItemName').value = '';
+    $('shopItemQty').value = '';
+    $('shopItemPrice').value = '';
+    // keep unit/necessity for faster entry
+    $('shopItemName').focus();
+    render();
+  }
+
+  function toggleShoppingItem(listId, itemId, checked) {
+    const list = getShoppingListById(listId); if (!list) return;
+    const it = (list.items || []).find(x => x.id === itemId); if (!it) return;
+    it.checked = !!checked;
+    saveState();
+    renderShopping();
+  }
+  function toggleShoppingUnavailable(listId, itemId) {
+    const list = getShoppingListById(listId); if (!list) return;
+    const it = (list.items || []).find(x => x.id === itemId); if (!it) return;
+    it.unavailable = !it.unavailable;
+    if (it.unavailable) it.checked = false;
+    saveState(); renderShopping();
+  }
+  function deleteShoppingItem(listId, itemId) {
+    const list = getShoppingListById(listId); if (!list) return;
+    list.items = (list.items || []).filter(x => x.id !== itemId);
+    saveState(); render();
+  }
+  function editShoppingItemPrompt(listId, itemId) {
+    const list = getShoppingListById(listId); if (!list) return;
+    const it = (list.items || []).find(x => x.id === itemId); if (!it) return;
+    const name = prompt('Nom de l\'article :', it.name || '');
+    if (name === null) return;
+    const qtyStr = prompt('Quantité (laisser vide si inconnue) :', it.qty != null ? String(it.qty).replace('.', ',') : '');
+    if (qtyStr === null) return;
+    const priceStr = prompt('Prix € (laisser vide si inconnu) :', it.priceCents ? formatAmountInput(it.priceCents) : '');
+    if (priceStr === null) return;
+    it.name = name.trim() || it.name;
+    const q = parseQty(qtyStr);
+    it.qty = (q === null ? it.qty : (q > 0 ? q : null));
+    const pc = parseAmountToCents(priceStr);
+    it.priceCents = pc || 0;
+    saveState(); render();
+  }
+
+  function convertCheckedShoppingItems() {
+    const list = currentShoppingListId ? getShoppingListById(currentShoppingListId) : null;
+    if (!list) return;
+    const items = (list.items || []).filter(it => it.checked && !it.unavailable);
+    if (!items.length) { showToast('Aucun article coché à convertir.', 'error'); return; }
+    const missing = items.filter(it => !it.priceCents || it.priceCents <= 0);
+    if (missing.length) { showToast(`${missing.length} article(s) coché(s) sans prix. Ajoute un prix avant conversion.`, 'error'); return; }
+    if (!confirm(`Convertir ${items.length} article(s) coché(s) en dépenses réelles ?`)) return;
+    const date = todayISO();
+    let count = 0;
+    for (const it of items) {
+      const amountCents = Math.round((Number(it.priceCents) || 0) * (Number(it.qty) || 1));
+      const e = enrichExpense({
+        id: uid('exp'),
+        type: 'expense',
+        label: it.name,
+        product: it.name,
+        amountCents,
+        date,
+        categoryId: it.categoryId || 'cat_alimentation',
+        domain: list.prestationId ? 'PRO' : (list.domain || 'PERSO'),
+        necessity: it.necessity || 'besoin',
+        prestationId: list.prestationId || '',
+        qty: it.qty || null,
+        unit: it.unit || '',
+        note: `Depuis liste: ${list.name}`,
+      });
+      state.expenses.push(e);
+      count++;
+    }
+    // keep items but marked checked (user can clear checked)
+    saveState(); render();
+    showToast(`${count} dépense(s) créée(s).`, 'success');
+  }
+
+  function clearCheckedShoppingItems() {
+    const list = currentShoppingListId ? getShoppingListById(currentShoppingListId) : null;
+    if (!list) return;
+    const before = (list.items||[]).length;
+    list.items = (list.items||[]).filter(it => !it.checked);
+    if (list.items.length === before) { showToast('Aucun article coché.', 'error'); return; }
+    saveState(); render();
+    showToast('Articles cochés retirés.');
+  }
+
+  // ---------- SELECTS / DATALISTS ----------
+  function renderCategorySelects() {
+    const options = state.categories.map(c => `<option value="${c.id}">${escapeHTML(c.name)}</option>`).join('');
+    const catSelect = $('expenseCategory');
+    const prev = catSelect.value;
+    catSelect.innerHTML = options;
+    if (prev && state.categories.some(c => c.id === prev)) catSelect.value = prev;
+
+    const filterCat = $('filterCategory');
+    const prevFilter = filterCat.value || 'all';
+    filterCat.innerHTML = `<option value="all">Toutes les catégories</option>` + options;
+    if ([...filterCat.options].some(o => o.value === prevFilter)) filterCat.value = prevFilter;
+
+    const envCat = $('envelopeCategory');
+    const prevEnv = envCat.value;
+    envCat.innerHTML = options;
+    if (prevEnv && state.categories.some(c => c.id === prevEnv)) envCat.value = prevEnv;
+
+    const recCat = $('recurringCategory');
+    if (recCat) {
+      const prevRec = recCat.value;
+      recCat.innerHTML = options;
+      if (prevRec && state.categories.some(c => c.id === prevRec)) recCat.value = prevRec;
+    }
+  }
+
+  function renderPrestationSelects() {
+    const active = state.prestations.slice().sort((a, b) => (a.status === 'payee' ? 1 : 0) - (b.status === 'payee' ? 1 : 0) || (b.date || '').localeCompare(a.date || ''));
+    const options = active.map(p => `<option value="${p.id}">${escapeHTML(p.name)}${p.status === 'payee' ? ' (payée)' : ''}</option>`).join('');
+
+    const sel = $('expensePrestation');
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">— Aucune —</option>` + options;
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+
+    const filter = $('filterPrestation');
+    const prevF = filter.value || 'all';
+    filter.innerHTML = `<option value="all">Toutes les prestations</option><option value="_none">Hors prestation</option>` + options;
+    if ([...filter.options].some(o => o.value === prevF)) filter.value = prevF;
+
+    const shopSel = $('shoppingListPrestation');
+    if (shopSel) {
+      const prevS = shopSel.value;
+      shopSel.innerHTML = `<option value="">— Aucune —</option>` + options;
+      if ([...shopSel.options].some(o => o.value === prevS)) shopSel.value = prevS;
+    }
+  }
+
+  function getKnownProductNames() {
+    const map = new Map();
+    const add = (name) => {
+      const clean = String(name || '').trim().replace(/\s+/g, ' ');
+      if (!clean) return;
+      const key = normalizeName(clean);
+      if (!map.has(key)) map.set(key, clean);
+    };
+    state.expenses.forEach(e => add(e.product || e.label));
+    state.shoppingLists.forEach(l => (l.items || []).forEach(it => add(it.name)));
+    return Array.from(map.values()).sort((a,b)=>a.localeCompare(b,'fr'));
+  }
+
+  function getKnownProductInfo(name) {
+    const key = normalizeName(name);
+    if (!key) return null;
+    // prefer latest real expense; fall back to price observation for reference
+    const real = state.expenses
+      .filter(e => isRealExpense(e) && normalizeName(e.product || e.label) === key)
+      .slice()
+      .sort((a,b) => (b.date||'').localeCompare(a.date||''));
+    const obs = state.expenses
+      .filter(e => isPriceObservation(e) && normalizeName(e.product || e.label) === key)
+      .slice()
+      .sort((a,b) => (b.date||'').localeCompare(a.date||''));
+    const e = real[0] || null;
+    const o = obs[0] || null;
+    const listItems = [];
+    state.shoppingLists.forEach(l => (l.items||[]).forEach(it => { if (normalizeName(it.name) === key) listItems.push(it); }));
+    const li = listItems[listItems.length - 1];
+    const src = e || o || li || null;
+    if (!src) return null;
+    return {
+      name: (e && (e.product || e.label)) || (o && (o.product || o.label)) || (li && li.name) || String(name).trim(),
+      unit: (e && e.unit) || (o && o.unit) || (li && li.unit) || '',
+      qty: (li && li.qty) || null,
+      necessity: (e && e.necessity) || (li && li.necessity) || 'besoin',
+      categoryId: (e && e.categoryId) || (li && li.categoryId) || 'cat_alimentation',
+      lastPriceCents: (e && e.amountCents) || (li && li.priceCents) || (o && o.amountCents) || 0,
+      lastRef: (e && e.refPrice ? { refPrice: e.refPrice, refUnit: e.refUnit } : null)
+        || (o && o.refPrice ? { refPrice: o.refPrice, refUnit: o.refUnit } : null)
+    };
+  }
+
+  function renderDatalists() {
+    const products = getKnownProductNames();
+    $('productDatalist').innerHTML = products.map(p => `<option value="${escapeHTML(p)}">`).join('');
+    const stores = [...new Set(state.expenses.map(e => (e.store || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+    $('storeDatalist').innerHTML = stores.map(s => `<option value="${escapeHTML(s)}">`).join('');
+    const shopDl = $('shoppingProductDatalist');
+    if (shopDl) shopDl.innerHTML = products.map(p => `<option value="${escapeHTML(p)}">`).join('');
+  }
+
+  // ---------- MODAL HELPERS ----------
+  function openModal(id) { $(id).classList.add('open'); document.body.style.overflow = 'hidden'; }
+  function closeModal(id) {
+    $(id).classList.remove('open');
+    if (!qsa('.modal-overlay.open').length) document.body.style.overflow = '';
+  }
+  function closeAllModals() { qsa('.modal-overlay.open').forEach(m => m.classList.remove('open')); document.body.style.overflow = ''; }
+
+  // ---------- EXPENSE MODAL ----------
+  function openExpenseModal(expenseId = null) {
+    renderCategorySelects();
+    renderPrestationSelects();
+    renderDatalists();
+    const form = $('expenseForm');
+    form.reset();
+    $('expenseId').value = '';
+    $('expenseModalTitle').textContent = 'Nouvelle dépense';
+    $('btnDeleteExpense').style.display = 'none';
+    $('expenseDate').value = todayISO();
+    $('expenseDomain').value = 'PERSO';
+    $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
+    $('priceDetails').open = false;
+
+    // sensible default category
+    if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
+    setNecessityValue('besoin');
+
+    if (expenseId) {
+      const e = state.expenses.find(x => x.id === expenseId);
+      if (!e) return;
+      $('expenseModalTitle').textContent = 'Modifier la dépense';
+      $('btnDeleteExpense').style.display = '';
+      $('expenseId').value = e.id;
+      $('expenseAmount').value = formatAmountInput(e.amountCents);
+      $('expenseDate').value = e.date || todayISO();
+      $('expenseLabel').value = e.label || '';
+      $('expenseCategory').value = e.categoryId;
+      $('expenseDomain').value = e.domain || 'PERSO';
+      setNecessityValue(e.necessity || 'besoin');
+      $('expensePrestation').value = e.prestationId || '';
+      $('expenseQty').value = e.qty != null ? String(e.qty).replace('.', ',') : '';
+      $('expenseUnit').value = e.unit || '';
+      $('expenseProduct').value = e.product || '';
+      $('expenseStore').value = e.store || '';
+      $('expenseNote').value = e.note || '';
+      if (e.qty || e.product || e.store || e.unit) $('priceDetails').open = true;
+      updatePriceRefPreview();
+    }
+
+    openModal('expenseModal');
+    setTimeout(() => $('expenseAmount').focus(), 80);
+  }
+
+  function formatAmountInput(cents) {
+    const n = (Number(cents) || 0) / 100;
+    return n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  function setNecessityValue(val) {
+    const r = document.querySelector(`input[name="necessity"][value="${val}"]`);
+    if (r) r.checked = true;
+  }
+  function getNecessityValue() {
+    const r = document.querySelector('input[name="necessity"]:checked');
+    return r ? r.value : 'besoin';
+  }
+
+  function updatePriceRefPreview() {
+    const cents = parseAmountToCents($('expenseAmount').value);
+    const qty = parseQty($('expenseQty').value);
+    const unit = $('expenseUnit').value;
+    const el = $('priceRefPreview');
+    if (!cents || !qty || !unit) {
+      el.innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
+      return;
+    }
+    const ref = computeRefPrice(cents, qty, unit);
+    if (!ref) { el.innerHTML = 'Quantité ou unité invalide.'; return; }
+    el.innerHTML = `Prix de référence : <strong>${escapeHTML(formatRefPrice(ref))}</strong> <span class="muted">(pour ${escapeHTML(String(qty).replace('.', ','))} ${escapeHTML(unit)} à ${escapeHTML(formatEUR(cents))})</span>`;
+  }
+
+  function saveExpenseFromForm(e) {
+    e.preventDefault();
+    const id = $('expenseId').value.trim();
+    const amountCents = parseAmountToCents($('expenseAmount').value);
+    if (amountCents === null || amountCents <= 0) { showToast('Montant invalide. Exemples : 12,50 ou 3*2,40', 'error'); $('expenseAmount').focus(); return; }
+    const label = $('expenseLabel').value.trim();
+    if (!label) { showToast('Le libellé est obligatoire.', 'error'); $('expenseLabel').focus(); return; }
+    const date = $('expenseDate').value || todayISO();
+    const categoryId = $('expenseCategory').value;
+    const domain = $('expenseDomain').value === 'PRO' ? 'PRO' : 'PERSO';
+    const necessity = getNecessityValue();
+    const prestationId = $('expensePrestation').value || '';
+    const qtyRaw = $('expenseQty').value;
+    const qty = parseQty(qtyRaw);
+    const unit = $('expenseUnit').value || '';
+    const product = $('expenseProduct').value.trim();
+    const store = $('expenseStore').value.trim();
+    const note = $('expenseNote').value.trim();
+
+    if ((qtyRaw.trim() !== '' || unit) && (!qty || !unit)) {
+      // allow partial? better be explicit
+      if (qtyRaw.trim() !== '' && !qty) { showToast('Quantité invalide.', 'error'); return; }
+      if (qty && !unit) { showToast('Choisis une unité pour la quantité.', 'error'); return; }
+    }
+
+    const payload = enrichExpense({
+      id: id || uid('exp'),
+      date, amountCents, label, categoryId, domain, necessity, prestationId,
+      qty: qty, unit: qty ? unit : '', product, store, note
+    });
+
+    if (id) {
+      const idx = state.expenses.findIndex(x => x.id === id);
+      if (idx >= 0) state.expenses[idx] = payload;
+      showToast('Dépense modifiée.', 'success');
+    } else {
+      state.expenses.push(payload);
+      showToast('Dépense enregistrée.', 'success');
+    }
+
+    // if expense is linked to a prestation, make domain PRO by default (coherent)
+    if (payload.prestationId && payload.domain !== 'PRO') {
+      // keep user's choice; do not override
+    }
+
+    saveState();
+    closeModal('expenseModal');
+    render();
+  }
+
+  function deleteExpense() {
+    const id = $('expenseId').value.trim();
+    if (!id) return;
+    const e = state.expenses.find(x => x.id === id);
+    if (!e) return;
+    if (!confirm(`Supprimer la dépense « ${e.label} » (${formatEUR(e.amountCents)}) ?`)) return;
+    state.expenses = state.expenses.filter(x => x.id !== id);
+    saveState();
+    closeModal('expenseModal');
+    render();
+    showToast('Dépense supprimée.');
+  }
+
+  // ---------- PRESTATION MODAL ----------
+  function openPrestationModal(prestationId = null) {
+    const form = $('prestationForm');
+    form.reset();
+    $('prestationId').value = '';
+    $('prestationModalTitle').textContent = 'Nouvelle prestation';
+    $('btnDeletePrestation').style.display = 'none';
+    $('prestationDate').value = todayISO();
+    $('prestationStatus').value = 'en_cours';
+
+    if (prestationId) {
+      const p = state.prestations.find(x => x.id === prestationId);
+      if (!p) return;
+      $('prestationModalTitle').textContent = 'Modifier la prestation';
+      $('btnDeletePrestation').style.display = '';
+      $('prestationId').value = p.id;
+      $('prestationName').value = p.name || '';
+      $('prestationClient').value = p.client || '';
+      $('prestationDate').value = p.date || '';
+      $('prestationTotal').value = p.totalCents ? formatAmountInput(p.totalCents) : '';
+      $('prestationDeposit').value = p.depositCents ? formatAmountInput(p.depositCents) : '';
+      $('prestationBudget').value = p.budgetCents ? formatAmountInput(p.budgetCents) : '';
+      $('prestationStatus').value = p.status || 'en_cours';
+      $('prestationNote').value = p.note || '';
+    }
+    openModal('prestationModal');
+    setTimeout(() => $('prestationName').focus(), 80);
+  }
+
+  function savePrestationFromForm(e) {
+    e.preventDefault();
+    const id = $('prestationId').value.trim();
+    const name = $('prestationName').value.trim();
+    if (!name) { showToast('Le nom de la prestation est obligatoire.', 'error'); return; }
+    const client = $('prestationClient').value.trim();
+    const date = $('prestationDate').value || '';
+    const totalCents = parseAmountToCents($('prestationTotal').value) || 0;
+    const depositCents = parseAmountToCents($('prestationDeposit').value) || 0;
+    const budgetCents = parseAmountToCents($('prestationBudget').value) || 0;
+    const status = $('prestationStatus').value || 'en_cours';
+    const note = $('prestationNote').value.trim();
+
+    if (depositCents > totalCents && totalCents > 0) {
+      // not blocking, but warn
+      showToast("Note : l'acompte est supérieur au montant total.", 'info');
+    }
+
+    const payload = { id: id || uid('prs'), name, client, date, totalCents, depositCents, budgetCents, status, note };
+    if (id) {
+      const idx = state.prestations.findIndex(x => x.id === id);
+      if (idx >= 0) state.prestations[idx] = payload;
+      showToast('Prestation modifiée.', 'success');
+    } else {
+      state.prestations.push(payload);
+      showToast('Prestation créée.', 'success');
+    }
+    saveState();
+    closeModal('prestationModal');
+    render();
+    // if detail was open, refresh it
+    if (id && $('prestationDetailModal').classList.contains('open')) openPrestationDetail(id);
+  }
+
+  function deletePrestation() {
+    const id = $('prestationId').value.trim();
+    if (!id) return;
+    const p = state.prestations.find(x => x.id === id);
+    if (!p) return;
+    const linked = expensesForPrestation(id).length;
+    const msg = linked > 0
+      ? `Supprimer « ${p.name} » ? Les ${linked} dépense(s) liées resteront mais ne seront plus rattachées à cette prestation.`
+      : `Supprimer la prestation « ${p.name} » ?`;
+    if (!confirm(msg)) return;
+    state.prestations = state.prestations.filter(x => x.id !== id);
+    state.expenses = state.expenses.map(e => e.prestationId === id ? { ...e, prestationId: '' } : e);
+    saveState();
+    closeModal('prestationModal');
+    closeModal('prestationDetailModal');
+    render();
+    showToast('Prestation supprimée.');
+  }
+
+  // ---------- PRESTATION DETAIL ----------
+  function openPrestationDetail(id) {
+    const p = state.prestations.find(x => x.id === id);
+    if (!p) return;
+    const m = prestationMetrics(p);
+    const st = STATUS[p.status] || STATUS.en_cours;
+    $('prestationDetailTitle').textContent = p.name;
+    $('btnEditPrestation').onclick = () => { closeModal('prestationDetailModal'); openPrestationModal(id); };
+
+    const gaugePct = m.deposit > 0 ? (m.spent / m.deposit) * 100 : (m.budget > 0 ? (m.spent / m.budget) * 100 : 0);
+    const gaugeWidth = clamp(gaugePct, 0, 100);
+    const gaugeClass = m.level === 'ok' ? '' : m.level;
+    const basisLabel = m.deposit > 0 ? "Acompte" : (m.budget > 0 ? "Budget prévu" : "Plafond");
+    const basisValue = m.deposit > 0 ? m.deposit : m.budget;
+    const overLine = m.deposit > 0
+      ? (m.spent > m.deposit
+          ? `<span class="over-text">Dépassement : ${formatEUR(m.spent - m.deposit)}</span>`
+          : `<span>Reste sur acompte : ${formatEUR(m.remainingOnDeposit)}</span>`)
+      : '<span>Définis un acompte pour suivre le plafond.</span>';
+
+    const linked = expensesForPrestation(id).slice().sort((a,b) => (b.date||'').localeCompare(a.date||''));
+    const linkedTotal = sumCents(linked);
+    const disp = sumCents(linked.filter(e => e.necessity === 'dispensable'));
+
+    $('prestationDetailBody').innerHTML = `
+      <div class="detail-note">
+        <strong>${escapeHTML(p.client || 'Client non renseigné')}</strong>
+        ${p.date ? ' · ' + escapeHTML(formatDateLong(p.date)) : ''}
+        · <span class="status-pill ${st.class}" style="vertical-align:middle">${st.label}</span>
+        ${p.note ? '<div style="margin-top:8px">' + escapeHTML(p.note) + '</div>' : ''}
+      </div>
+
+      <div class="detail-gauge">
+        <div class="gauge-head">
+          <span class="gauge-head-label">Consommation ${escapeHTML(basisLabel.toLowerCase())}</span>
+          <span class="gauge-head-value">${formatEUR(m.spent)} <span style="color:#a8a19c;font-weight:500">/ ${formatEUR(basisValue)}</span></span>
+        </div>
+        <div class="gauge-track" style="height:10px">
+          <div class="gauge-fill ${gaugeClass}" style="width:${gaugeWidth}%"></div>
+        </div>
+        <div class="gauge-meta">
+          <span>${basisValue > 0 ? Math.round(gaugePct) + ' % consommé' : 'Pas de plafond'}</span>
+          ${overLine}
+        </div>
+      </div>
+
+      <div class="detail-kpis">
+        <div class="detail-kpi">
+          <div class="detail-kpi-label">Acompte reçu</div>
+          <div class="detail-kpi-value">${m.deposit > 0 ? formatEUR(m.deposit) : '—'}</div>
+        </div>
+        <div class="detail-kpi">
+          <div class="detail-kpi-label">Dépenses</div>
+          <div class="detail-kpi-value">${formatEUR(m.spent)}</div>
+        </div>
+        <div class="detail-kpi">
+          <div class="detail-kpi-label">Marge</div>
+          <div class="detail-kpi-value ${m.total > 0 ? (m.margin < 0 ? 'neg' : 'pos') : ''}">${m.total > 0 ? formatEUR(m.margin) : '—'}</div>
+        </div>
+        <div class="detail-kpi">
+          <div class="detail-kpi-label">Reste à facturer</div>
+          <div class="detail-kpi-value">${m.total > 0 ? formatEUR(Math.max(0, m.remainingToBill)) : '—'}</div>
+        </div>
+      </div>
+
+      <div class="detail-section">
+        <div class="detail-section-head">
+          <h3>Dépenses liées</h3>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="pill muted">${linked.length} · ${formatEUR(linkedTotal)}</span>
+            <button class="btn primary small-btn" id="btnAddExpenseForPrestation">+ Ajouter</button>
+          </div>
+        </div>
+        ${disp > 0 ? `<div style="margin-bottom:12px;font-size:12px;color:#c44f3a">Dont dispensable : ${formatEUR(disp)} (${linkedTotal > 0 ? Math.round(disp/linkedTotal*100) : 0} %)</div>` : ''}
+        <div class="expense-list" id="prestationExpensesList">
+          ${linked.length ? linked.map(expenseRowHTML).join('') : `<div class="empty-state" style="padding:18px 0">Aucune dépense rattachée à cette prestation.</div>`}
+        </div>
+      </div>
+    `;
+
+    const addBtn = $('btnAddExpenseForPrestation');
+    addBtn.addEventListener('click', () => {
+      closeModal('prestationDetailModal');
+      openExpenseModal(null);
+      $('expensePrestation').value = id;
+      $('expenseDomain').value = 'PRO';
+      // preselect a food category if exists
+      const food = state.categories.find(c => c.id === 'cat_alimentation');
+      if (food) $('expenseCategory').value = food.id;
+      onCategoryChange();
+    });
+
+    bindExpenseRowClicks($('prestationExpensesList'));
+    openModal('prestationDetailModal');
+  }
+
+  // ---------- ENVELOPE MODAL ----------
+  function openEnvelopeModal(envelopeId = null) {
+    renderCategorySelects();
+    $('envelopeForm').reset();
+    $('envelopeId').value = '';
+    $('envelopeModalTitle').textContent = 'Enveloppe mensuelle';
+    $('btnDeleteEnvelope').style.display = 'none';
+
+    if (envelopeId) {
+      const env = state.envelopes.find(e => e.id === envelopeId);
+      if (!env) return;
+      $('envelopeModalTitle').textContent = 'Modifier l\'enveloppe';
+      $('btnDeleteEnvelope').style.display = '';
+      $('envelopeId').value = env.id;
+      $('envelopeCategory').value = env.categoryId;
+      $('envelopeAmount').value = formatAmountInput(env.amountCents);
+    }
+    openModal('envelopeModal');
+  }
+
+  function saveEnvelopeFromForm(e) {
+    e.preventDefault();
+    const id = $('envelopeId').value.trim();
+    const categoryId = $('envelopeCategory').value;
+    const amountCents = parseAmountToCents($('envelopeAmount').value);
+    if (!amountCents || amountCents <= 0) { showToast('Montant invalide.', 'error'); return; }
+
+    // prevent duplicate category/month
+    const dup = state.envelopes.find(x => x.categoryId === categoryId && x.month === currentMonth && x.id !== id);
+    if (dup) { showToast('Une enveloppe existe déjà pour cette catégorie ce mois-ci.', 'error'); return; }
+
+    const payload = { id: id || uid('env'), categoryId, month: currentMonth, amountCents };
+    if (id) {
+      const idx = state.envelopes.findIndex(x => x.id === id);
+      if (idx >= 0) state.envelopes[idx] = payload;
+      showToast('Enveloppe modifiée.', 'success');
+    } else {
+      state.envelopes.push(payload);
+      showToast('Enveloppe créée.', 'success');
+    }
+    saveState();
+    closeModal('envelopeModal');
+    render();
+  }
+
+  function deleteEnvelope() {
+    const id = $('envelopeId').value.trim();
+    if (!id) return;
+    if (!confirm('Supprimer cette enveloppe ?')) return;
+    state.envelopes = state.envelopes.filter(x => x.id !== id);
+    saveState();
+    closeModal('envelopeModal');
+    render();
+    showToast('Enveloppe supprimée.');
+  }
+
+  // ---------- PRICE OBSERVATIONS ----------
+  function openPriceObsModal(id = null) {
+    renderDatalists();
+    $('priceObsForm').reset();
+    $('priceObsId').value = '';
+    $('priceObsModalTitle').textContent = 'Nouveau relevé de prix';
+    $('btnDeletePriceObs').style.display = 'none';
+    $('priceObsDate').value = todayISO();
+    $('priceObsRefPreview').innerHTML = 'Saisis un prix + une quantité pour calculer le prix de référence.';
+
+    if (id) {
+      const e = state.expenses.find(x => x.id === id && isPriceObservation(x));
+      if (!e) return;
+      $('priceObsModalTitle').textContent = 'Modifier le relevé de prix';
+      $('btnDeletePriceObs').style.display = '';
+      $('priceObsId').value = e.id;
+      $('priceObsProduct').value = e.product || '';
+      $('priceObsAmount').value = formatAmountInput(e.amountCents);
+      $('priceObsDate').value = e.date || todayISO();
+      $('priceObsQty').value = e.qty != null ? String(e.qty).replace('.', ',') : '';
+      $('priceObsUnit').value = e.unit || '';
+      $('priceObsStore').value = e.store || '';
+      $('priceObsNote').value = e.note || '';
+      updatePriceObsRefPreview();
+    }
+    openModal('priceObsModal');
+    setTimeout(() => $('priceObsProduct').focus(), 80);
+  }
+
+  function updatePriceObsRefPreview() {
+    const cents = parseAmountToCents($('priceObsAmount').value);
+    const qty = parseQty($('priceObsQty').value);
+    const unit = $('priceObsUnit').value;
+    const el = $('priceObsRefPreview');
+    if (!cents || !qty || !unit) {
+      el.innerHTML = 'Saisis un prix + une quantité pour calculer le prix de référence.';
+      return;
+    }
+    const ref = computeRefPrice(cents, qty, unit);
+    if (!ref) { el.innerHTML = 'Quantité ou unité invalide.'; return; }
+    el.innerHTML = `Prix de référence : <strong>${escapeHTML(formatRefPrice(ref))}</strong> <span class="muted">(pour ${escapeHTML(String(qty).replace('.', ','))} ${escapeHTML(unit)} à ${escapeHTML(formatEUR(cents))})</span>`;
+  }
+
+  function savePriceObsFromForm(e) {
+    e.preventDefault();
+    const id = $('priceObsId').value.trim();
+    const product = $('priceObsProduct').value.trim();
+    const amountCents = parseAmountToCents($('priceObsAmount').value);
+    const date = $('priceObsDate').value || todayISO();
+    const qty = parseQty($('priceObsQty').value);
+    const unit = $('priceObsUnit').value;
+    const store = $('priceObsStore').value.trim();
+    const note = $('priceObsNote').value.trim();
+
+    if (!product) { showToast('Le produit est obligatoire.', 'error'); return; }
+    if (!amountCents || amountCents <= 0) { showToast('Prix invalide.', 'error'); return; }
+    if (!qty || qty <= 0) { showToast('Quantité invalide.', 'error'); return; }
+    if (!unit) { showToast('Choisis une unité.', 'error'); return; }
+
+    const payload = enrichPriceObservation({
+      id: id || uid('pobs'),
+      type: 'price_observation',
+      product,
+      amountCents,
+      date,
+      qty,
+      unit,
+      store,
+      note
+    });
+
+    if (id) {
+      const idx = state.expenses.findIndex(x => x.id === id && isPriceObservation(x));
+      if (idx >= 0) state.expenses[idx] = payload;
+      showToast('Relevé de prix modifié.', 'success');
+    } else {
+      state.expenses.push(payload);
+      showToast('Relevé de prix enregistré (sans impact budget).', 'success');
+    }
+    saveState();
+    closeModal('priceObsModal');
+    render();
+  }
+
+  function deletePriceObs() {
+    const id = $('priceObsId').value.trim();
+    if (!id) return;
+    const e = state.expenses.find(x => x.id === id && isPriceObservation(x));
+    if (!e) return;
+    if (!confirm(`Supprimer ce relevé de prix pour « ${e.product} » ?`)) return;
+    state.expenses = state.expenses.filter(x => x.id !== id);
+    saveState();
+    closeModal('priceObsModal');
+    render();
+    showToast('Relevé supprimé.');
+  }
+
+  // ---------- RECURRING / CREDITS ----------
+  function openRecurringModal(recurringId = null) {
+    renderCategorySelects();
+    const form = $('recurringForm');
+    form.reset();
+    $('recurringId').value = '';
+    $('recurringModalTitle').textContent = 'Nouvel abonnement / crédit';
+    $('btnDeleteRecurring').style.display = 'none';
+    $('recurringType').value = 'abonnement';
+    $('recurringDomain').value = 'PERSO';
+    $('recurringNecessity').value = 'indispensable';
+    $('recurringDay').value = '1';
+    $('recurringStart').value = todayISO();
+    $('recurringCategory').value = 'cat_abonnements';
+
+    if (recurringId) {
+      const r = state.recurring.find(x => x.id === recurringId);
+      if (!r) return;
+      $('recurringModalTitle').textContent = r.type === 'credit' ? 'Modifier le crédit' : 'Modifier l\'abonnement';
+      $('btnDeleteRecurring').style.display = '';
+      $('recurringId').value = r.id;
+      $('recurringType').value = r.type;
+      $('recurringAmount').value = r.amountCents ? formatAmountInput(r.amountCents) : '';
+      $('recurringLabel').value = r.label || '';
+      $('recurringCategory').value = r.categoryId || (r.type === 'credit' ? 'cat_credit' : 'cat_abonnements');
+      $('recurringDomain').value = r.domain || 'PERSO';
+      $('recurringStart').value = r.startDate || '';
+      $('recurringEnd').value = r.endDate || '';
+      $('recurringDay').value = String(r.dayOfMonth || 1);
+      $('recurringNecessity').value = r.necessity || 'indispensable';
+      $('recurringNote').value = r.note || '';
+    }
+    openModal('recurringModal');
+    setTimeout(() => $('recurringLabel').focus(), 80);
+  }
+
+  function onRecurringTypeChange() {
+    const type = $('recurringType').value;
+    if (!$('recurringId').value) {
+      $('recurringCategory').value = type === 'credit' ? 'cat_credit' : 'cat_abonnements';
+      $('recurringNecessity').value = 'indispensable';
+    }
+  }
+
+  function saveRecurringFromForm(e) {
+    e.preventDefault();
+    const id = $('recurringId').value.trim();
+    const type = $('recurringType').value === 'credit' ? 'credit' : 'abonnement';
+    const amountCents = parseAmountToCents($('recurringAmount').value);
+    const label = $('recurringLabel').value.trim();
+    if (!amountCents || amountCents <= 0) { showToast('Montant mensuel invalide.', 'error'); return; }
+    if (!label) { showToast('Le libellé est obligatoire.', 'error'); return; }
+    const payload = migrateRecurring({
+      id: id || uid('rec'),
+      type,
+      amountCents,
+      label,
+      categoryId: $('recurringCategory').value,
+      domain: $('recurringDomain').value,
+      necessity: $('recurringNecessity').value,
+      startDate: $('recurringStart').value || '',
+      endDate: $('recurringEnd').value || '',
+      dayOfMonth: $('recurringDay').value,
+      active: true,
+      note: $('recurringNote').value.trim()
+    });
+
+    if (payload.startDate && payload.endDate && payload.endDate < payload.startDate) {
+      showToast('La date de fin doit être après la date de début.', 'error');
+      return;
+    }
+
+    if (id) {
+      const idx = state.recurring.findIndex(x => x.id === id);
+      if (idx >= 0) state.recurring[idx] = payload;
+      showToast(type === 'credit' ? 'Crédit modifié.' : 'Abonnement modifié.', 'success');
+    } else {
+      state.recurring.push(payload);
+      showToast(type === 'credit' ? 'Crédit ajouté.' : 'Abonnement ajouté.', 'success');
+    }
+    saveState();
+    closeModal('recurringModal');
+    render();
+  }
+
+  function deleteRecurring() {
+    const id = $('recurringId').value.trim();
+    if (!id) return;
+    const r = state.recurring.find(x => x.id === id);
+    if (!r) return;
+    if (!confirm('Supprimer « ' + (r.label || 'cet élément') + ' » ?')) return;
+    state.recurring = state.recurring.filter(x => x.id !== id);
+    saveState();
+    closeModal('recurringModal');
+    render();
+    showToast('Élément supprimé.');
+  }
+
+  function saveMonthBudgetOnly() {
+    const cents = parseAmountToCents($('monthlyBudgetInput').value);
+    if (!cents || cents <= 0) { showToast('Montant de budget invalide.', 'error'); return; }
+    state.settings.monthlyBudgets[currentMonth] = cents;
+    saveState();
+    render();
+    showToast('Budget appliqué à ' + monthLabelFR(currentMonth) + '.', 'success');
+  }
+
+  function saveDefaultBudgetFromMonth() {
+    const cents = parseAmountToCents($('monthlyBudgetInput').value);
+    if (!cents || cents <= 0) { showToast('Montant de budget invalide.', 'error'); return; }
+    state.settings.defaultMonthlyBudgetCents = cents;
+    state.settings.monthlyBudgetCents = cents;
+    saveState();
+    render();
+    showToast('Budget par défaut mis à jour.', 'success');
+  }
+
+  function clearMonthBudgetOverride() {
+    if (state.settings.monthlyBudgets && Object.prototype.hasOwnProperty.call(state.settings.monthlyBudgets, currentMonth)) {
+      delete state.settings.monthlyBudgets[currentMonth];
+      saveState();
+      render();
+      showToast('Exception retirée pour ' + monthLabelFR(currentMonth) + '. Le budget par défaut s\'applique.', 'success');
+    } else {
+      showToast('Aucun budget spécifique pour ce mois.', 'info');
+    }
+  }
+
+  // ---------- SETTINGS / EXPORT / IMPORT ----------
+  function openSettings() {
+    const def = Number(state.settings.defaultMonthlyBudgetCents) || 0;
+    $('settingDefaultMonthlyBudget').value = def > 0 ? formatAmountInput(def) : '';
+    updateStorageInfo();
+    openModal('settingsModal');
+  }
+
+  function saveSettings() {
+    const cents = parseAmountToCents($('settingDefaultMonthlyBudget').value);
+    state.settings.defaultMonthlyBudgetCents = cents && cents > 0 ? cents : 0;
+    // keep legacy field in sync for safety
+    state.settings.monthlyBudgetCents = state.settings.defaultMonthlyBudgetCents;
+    saveState();
+    closeModal('settingsModal');
+    render();
+    showToast('Réglages enregistrés.', 'success');
+  }
+
+  function updateStorageInfo() {
+    const el = $('storageInfo');
+    if (!el) return;
+    const raw = localStorage.getItem(STORAGE_KEY) || '';
+    const kb = (new Blob([raw]).size / 1024).toFixed(1);
+    const nExp = state.expenses.length;
+    const nPrs = state.prestations.length;
+    el.textContent = `Stockage local : ${kb} Ko · ${nExp} dépense(s) · ${nPrs} prestation(s). Données conservées sur cet appareil uniquement.`;
+  }
+
+  function exportJSON() {
+    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `yusuan-sauvegarde-${todayISO()}.json`);
+    showToast('Sauvegarde JSON exportée.', 'success');
+  }
+
+  function importJSON(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!parsed || !Array.isArray(parsed.expenses) || !Array.isArray(parsed.categories)) {
+          throw new Error('Format invalide');
+        }
+        if (!confirm('Importer cette sauvegarde ? Les données actuelles seront remplacées.')) return;
+        state = migrateState(parsed);
+        saveState();
+        closeAllModals();
+        render();
+        showToast('Sauvegarde importée.', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast('Fichier de sauvegarde invalide.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function exportCSV() {
+    const rows = [
+      ['Date', 'Libellé', 'Montant_EUR', 'Catégorie', 'Nécessité', 'Domaine', 'Prestation', 'Quantité', 'Unité', 'Prix_référence', 'Unité_référence', 'Produit', 'Enseigne', 'Note']
+    ];
+    const items = realExpenses().slice().sort((a,b) => (a.date||'').localeCompare(b.date||''));
+    for (const e of items) {
+      const cat = getCategory(e.categoryId);
+      const p = e.prestationId ? getPrestation(e.prestationId) : null;
+      rows.push([
+        e.date || '',
+        e.label || '',
+        ((e.amountCents || 0) / 100).toFixed(2).replace('.', ','),
+        cat.name,
+        NECESSITY[e.necessity]?.label || e.necessity,
+        e.domain,
+        p ? p.name : '',
+        e.qty != null ? String(e.qty).replace('.', ',') : '',
+        e.unit || '',
+        e.refPrice != null ? String(Number(e.refPrice.toFixed(4))).replace('.', ',') : '',
+        e.refUnit || '',
+        e.product || '',
+        e.store || '',
+        e.note || ''
+      ]);
+    }
+    const csv = '\uFEFF' + rows.map(r => r.map(cell => '"' + String(cell ?? '').replace(/"/g, '""') + '"').join(';')).join('\n');
+    downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }), `yusuan-depenses-${todayISO()}.csv`);
+    showToast('Export CSV téléchargé.', 'success');
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 500);
+  }
+
+  function resetDemoData() {
+    if (!confirm('Réinitialiser toutes les données et recharger les exemples de démonstration ?')) return;
+    state = seedState();
+    saveState();
+    closeAllModals();
+    currentMonth = monthKey(todayISO());
+    render();
+    showToast('Données de démonstration réinitialisées.', 'success');
+  }
+
+  // ---------- EVENTS ----------
+  function onCategoryChange() {
+    const cat = getCategory($('expenseCategory').value);
+    // only auto-set necessity for new expenses (no id)
+    if (!$('expenseId').value) {
+      setNecessityValue(cat.defaultNecessity || 'besoin');
+    }
+    // auto set domain if prestation selected
+  }
+
+  function bindEvents() {
+    // nav
+    qsa('.nav-item[data-page]').forEach(btn => btn.addEventListener('click', () => navigate(btn.dataset.page)));
+    $('fabAdd').addEventListener('click', () => openExpenseModal());
+    $('brandHome').addEventListener('click', () => navigate('home'));
+    $('brandHome').addEventListener('keydown', (e) => { if (e.key === 'Enter') navigate('home'); });
+    qsa('[data-nav]').forEach(btn => btn.addEventListener('click', () => navigate(btn.dataset.nav)));
+    $('btnBack').addEventListener('click', goBack);
+    const moreSettings = $('moreSettings');
+    if (moreSettings) moreSettings.addEventListener('click', openSettings);
+    const moreExportCsv = $('moreExportCsv');
+    if (moreExportCsv) moreExportCsv.addEventListener('click', exportCSV);
+
+    // month picker
+    $('prevMonth').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, -1); render(); });
+    $('nextMonth').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, 1); render(); });
+    $('prevMonthBudget').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, -1); render(); });
+    $('nextMonthBudget').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, 1); render(); });
+
+    // top actions
+    $('btnExport').addEventListener('click', exportCSV);
+    $('btnSettings').addEventListener('click', openSettings);
+    $('btnSaveSettings').addEventListener('click', saveSettings);
+    $('btnExportJson').addEventListener('click', exportJSON);
+    $('btnExportCsvSettings').addEventListener('click', exportCSV);
+    $('btnResetData').addEventListener('click', resetDemoData);
+    $('importJsonInput').addEventListener('change', (e) => { importJSON(e.target.files[0]); e.target.value = ''; });
+
+    // prestation page
+    $('btnNewPrestation').addEventListener('click', () => openPrestationModal());
+    qsa('#prestationStatusFilter .seg').forEach(btn => {
+      btn.addEventListener('click', () => {
+        qsa('#prestationStatusFilter .seg').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        prestationFilter = btn.dataset.status;
+        renderPrestations();
+      });
+    });
+
+    // expenses page
+    $('btnNewExpense').addEventListener('click', () => openExpenseModal());
+    $('expenseSearch').addEventListener('input', debounce(renderExpenses, 180));
+    ['filterDomain','filterNecessity','filterCategory','filterPrestation'].forEach(id => $(id).addEventListener('change', renderExpenses));
+
+    // budget page
+    $('btnNewEnvelope').addEventListener('click', () => openEnvelopeModal());
+    $('btnNewRecurring').addEventListener('click', () => openRecurringModal());
+    $('btnSaveMonthBudget').addEventListener('click', saveMonthBudgetOnly);
+    $('btnSaveDefaultBudget').addEventListener('click', saveDefaultBudgetFromMonth);
+    $('btnClearMonthBudget').addEventListener('click', clearMonthBudgetOverride);
+
+    // shopping
+    $('btnNewList').addEventListener('click', () => openShoppingListModal());
+    $('shoppingListForm').addEventListener('submit', saveShoppingListFromForm);
+    $('btnDeleteListModal').addEventListener('click', () => { const id = $('shoppingListId').value.trim(); if (id) deleteShoppingListById(id); });
+    $('btnEditList').addEventListener('click', () => { if (currentShoppingListId) openShoppingListModal(currentShoppingListId); });
+    $('btnDeleteList').addEventListener('click', () => { if (currentShoppingListId) deleteShoppingListById(currentShoppingListId); });
+    $('btnAddShopItem').addEventListener('click', addShoppingItemFromBar);
+    $('shopItemName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
+    $('shopItemPrice').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
+    $('shopItemName').addEventListener('input', () => {
+      const info = getKnownProductInfo($('shopItemName').value);
+      if (!info) return;
+      if (!$('shopItemUnit').value && info.unit) $('shopItemUnit').value = info.unit;
+      if (!$('shopItemNecessity').value || $('shopItemNecessity').value === 'besoin') $('shopItemNecessity').value = info.necessity || 'besoin';
+      // don't force price; leave empty so user can enter real price in store
+    });
+    $('btnConvertChecked').addEventListener('click', convertCheckedShoppingItems);
+    $('btnClearChecked').addEventListener('click', clearCheckedShoppingItems);
+    $('shoppingListPrestation').addEventListener('change', () => { if ($('shoppingListPrestation').value) $('shoppingListDomain').value = 'PRO'; });
+
+    // analysis page
+    $('anaPreset').addEventListener('change', () => { const v = $('anaPreset').value; if (v !== 'custom') setAnaPreset(v); renderAnalysis(); });
+    $('anaFrom').addEventListener('change', () => { $('anaPreset').value = 'custom'; anaState.preset='custom'; anaState.from=$('anaFrom').value; renderAnalysis(); });
+    $('anaTo').addEventListener('change', () => { $('anaPreset').value = 'custom'; anaState.preset='custom'; anaState.to=$('anaTo').value; renderAnalysis(); });
+
+    // price observations
+    const btnNewPriceObs = $('btnNewPriceObs');
+    if (btnNewPriceObs) btnNewPriceObs.addEventListener('click', () => openPriceObsModal());
+    const priceObsForm = $('priceObsForm');
+    if (priceObsForm) priceObsForm.addEventListener('submit', savePriceObsFromForm);
+    const btnDeletePriceObs = $('btnDeletePriceObs');
+    if (btnDeletePriceObs) btnDeletePriceObs.addEventListener('click', deletePriceObs);
+    ['priceObsAmount','priceObsQty','priceObsUnit'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      const evt = el.tagName === 'SELECT' ? 'change' : 'input';
+      el.addEventListener(evt, updatePriceObsRefPreview);
+    });
+    $('anaGroup').addEventListener('change', renderAnalysis);
+    $('anaDomain').addEventListener('change', renderAnalysis);
+
+    $('priceProduct').addEventListener('change', () => { priceState.product = $('priceProduct').value; renderPriceAnalysis(); });
+    $('priceStore').addEventListener('change', renderPriceAnalysis);
+    $('pricePreset').addEventListener('change', () => { const v = $('pricePreset').value; if (v !== 'custom') { setPricePreset(v); } else { priceState.preset='custom'; } renderPriceAnalysis(); });
+    $('priceFrom').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.from=$('priceFrom').value; renderPriceAnalysis(); });
+    $('priceTo').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.to=$('priceTo').value; renderPriceAnalysis(); });
+    $('priceProjection').addEventListener('change', renderPriceAnalysis);
+
+    // modals close
+    qsa('[data-close]').forEach(btn => btn.addEventListener('click', () => closeModal(btn.dataset.close)));
+    qsa('.modal-overlay').forEach(overlay => {
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(overlay.id); });
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const open = qsa('.modal-overlay.open');
+        if (open.length) closeModal(open[open.length - 1].id);
+      }
+    });
+
+    // forms
+    $('expenseForm').addEventListener('submit', saveExpenseFromForm);
+    $('btnDeleteExpense').addEventListener('click', deleteExpense);
+    $('expenseCategory').addEventListener('change', onCategoryChange);
+    $('expenseAmount').addEventListener('input', updatePriceRefPreview);
+    $('expenseQty').addEventListener('input', updatePriceRefPreview);
+    $('expenseUnit').addEventListener('change', updatePriceRefPreview);
+    $('expensePrestation').addEventListener('change', () => {
+      if ($('expensePrestation').value) $('expenseDomain').value = 'PRO';
+    });
+
+    $('prestationForm').addEventListener('submit', savePrestationFromForm);
+    $('btnDeletePrestation').addEventListener('click', deletePrestation);
+
+    $('envelopeForm').addEventListener('submit', saveEnvelopeFromForm);
+    $('btnDeleteEnvelope').addEventListener('click', deleteEnvelope);
+
+    $('recurringForm').addEventListener('submit', saveRecurringFromForm);
+    $('btnDeleteRecurring').addEventListener('click', deleteRecurring);
+    $('recurringType').addEventListener('change', onRecurringTypeChange);
+  }
+
+  function shiftMonth(ym, delta) {
+    const [y, m] = ym.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+
+  // ---------- ANALYSIS / COMPARISON ----------
+  const anaState = { preset: '6m', from: '', to: '', group: 'month', domain: 'all' };
+  const priceState = { product: '', store: 'all', preset: '12m', from: '', to: '', projectionDays: 90 };
+
+  function ymAdd(ym, delta) { return shiftMonth(ym, delta); }
+  function ymRange(from, to) {
+    const out = [];
+    if (!from || !to || from > to) return out;
+    let cur = from;
+    let guard = 0;
+    while (cur <= to && guard < 240) { out.push(cur); cur = ymAdd(cur, 1); guard++; }
+    return out;
+  }
+  function monthsInYear(year) {
+    const out = [];
+    for (let m=1;m<=12;m++) out.push(year + '-' + String(m).padStart(2,'0'));
+    return out;
+  }
+
+  function setAnaPreset(preset) {
+    const now = monthKey(todayISO());
+    const [y] = now.split('-').map(Number);
+    let from = now, to = now;
+    if (preset === '3m') { from = ymAdd(now, -2); to = now; }
+    else if (preset === '6m') { from = ymAdd(now, -5); to = now; }
+    else if (preset === '12m') { from = ymAdd(now, -11); to = now; }
+    else if (preset === 'ytd') { from = y + '-01'; to = y + '-12'; }
+    else if (preset === 'prevyear') { from = (y-1) + '-01'; to = (y-1) + '-12'; }
+    anaState.preset = preset;
+    anaState.from = from;
+    anaState.to = to;
+    const fromEl = $('anaFrom'); const toEl = $('anaTo');
+    if (fromEl) fromEl.value = from;
+    if (toEl) toEl.value = to;
+  }
+
+  function getAnaMonths() {
+    let from = $('anaFrom')?.value || anaState.from;
+    let to = $('anaTo')?.value || anaState.to;
+    if (!from || !to) setAnaPreset(anaState.preset || '6m');
+    from = $('anaFrom')?.value || anaState.from;
+    to = $('anaTo')?.value || anaState.to;
+    if (from > to) { const t = from; from = to; to = t; }
+    anaState.from = from; anaState.to = to;
+    return ymRange(from, to);
+  }
+
+  function monthTotalsFiltered(ym, domain) {
+    const items = expensesForMonth(ym).filter(e => domain === 'all' ? true : e.domain === domain);
+    const total = sumCents(items);
+    const byNecessity = { indispensable: 0, besoin: 0, dispensable: 0 };
+    for (const e of items) byNecessity[e.necessity] = (byNecessity[e.necessity] || 0) + e.amountCents;
+    return { items, total, byNecessity };
+  }
+
+  function computeBudgetForScope(months, domain) {
+    // Budget global is household-level (not split pro/perso). Show it only for "all".
+    // For pro/perso, budget comparison is not defined; return 0 and mark as not applicable.
+    if (domain !== 'all') return { amount: 0, applicable: false };
+    let sum = 0;
+    for (const ym of months) sum += budgetForMonth(ym).effective || 0;
+    return { amount: sum, applicable: true };
+  }
+
+  function buildAnalysisRows() {
+    const months = getAnaMonths();
+    const domain = $('anaDomain')?.value || anaState.domain || 'all';
+    const group = $('anaGroup')?.value || anaState.group || 'month';
+    anaState.domain = domain; anaState.group = group;
+
+    const monthRows = months.map(ym => {
+      const t = monthTotalsFiltered(ym, domain);
+      const b = budgetForMonth(ym).effective || 0;
+      return {
+        key: ym,
+        label: new Date(ym + '-01T00:00:00').toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }).replace('.', ''),
+        fullLabel: monthLabelFR(ym),
+        spent: t.total,
+        budget: domain === 'all' ? b : 0,
+        budgetApplicable: domain === 'all',
+        indispensable: t.byNecessity.indispensable || 0,
+        besoin: t.byNecessity.besoin || 0,
+        dispensable: t.byNecessity.dispensable || 0,
+        monthsCount: 1
+      };
+    });
+
+    if (group === 'year') {
+      const byYear = new Map();
+      for (const r of monthRows) {
+        const y = r.key.slice(0,4);
+        if (!byYear.has(y)) byYear.set(y, { key: y, label: y, fullLabel: y, spent:0, budget:0, budgetApplicable: domain==='all', indispensable:0, besoin:0, dispensable:0, monthsCount:0 });
+        const a = byYear.get(y);
+        a.spent += r.spent; a.budget += r.budget; a.indispensable += r.indispensable; a.besoin += r.besoin; a.dispensable += r.dispensable; a.monthsCount += 1;
+      }
+      return Array.from(byYear.values()).sort((a,b)=>a.key.localeCompare(b.key));
+    }
+    return monthRows;
+  }
+
+  function renderAnalysis() {
+    if (!$('anaBarChart')) return;
+    // Ensure defaults
+    if (!$('anaFrom').value || !$('anaTo').value) setAnaPreset($('anaPreset')?.value || '6m');
+    const rows = buildAnalysisRows();
+    const domain = anaState.domain;
+    const budgetApplicable = domain === 'all';
+
+    const totalSpent = rows.reduce((s,r)=>s+r.spent,0);
+    const totalBudget = rows.reduce((s,r)=>s+r.budget,0);
+    const monthsCount = rows.reduce((s,r)=>s + (r.monthsCount || 1), 0) || 1;
+    const gap = totalBudget - totalSpent;
+    const avg = Math.round(totalSpent / monthsCount);
+
+    $('anaSpent').textContent = formatEUR(totalSpent);
+    $('anaSpentMeta').textContent = rows.length + ' période(s) · ' + (domain === 'all' ? 'Pro & Perso' : (domain === 'PRO' ? 'Pro' : 'Perso'));
+    $('anaBudget').textContent = budgetApplicable ? formatEUR(totalBudget) : '—';
+    $('anaBudgetMeta').textContent = budgetApplicable ? 'Somme des budgets mensuels (défaut ou exception)' : 'Budget global non séparé Pro/Perso';
+    $('anaGap').textContent = budgetApplicable ? (gap >= 0 ? '+ ' + formatEUR(gap) : '- ' + formatEUR(Math.abs(gap))) : '—';
+    $('anaGap').style.color = !budgetApplicable ? '' : (gap < 0 ? 'var(--danger)' : '#25634a');
+    $('anaGapMeta').textContent = budgetApplicable ? (gap >= 0 ? 'Sous le budget sur la période' : 'Dépassement sur la période') : 'Choisir "Pro & Perso" pour comparer au budget';
+    $('anaAvg').textContent = formatEUR(avg);
+    $('anaAvgMeta').textContent = 'Dépense moyenne mensuelle';
+
+    renderAnaChart(rows, budgetApplicable);
+    renderAnaTable(rows, budgetApplicable);
+  }
+
+  function renderAnaChart(rows, budgetApplicable) {
+    const el = $('anaBarChart');
+    if (!rows.length) { el.innerHTML = '<div class="chart-empty">Aucune donnée sur la période sélectionnée.</div>'; return; }
+    const max = Math.max(1, ...rows.map(r => Math.max(r.spent, budgetApplicable ? r.budget : 0)));
+    el.innerHTML = rows.map(r => {
+      const hSpent = Math.max(2, Math.round((r.spent / max) * 170));
+      const hBudget = Math.max(2, Math.round((r.budget / max) * 170));
+      const spentTitle = escapeHTML(r.fullLabel + ' — Dépenses: ' + formatEUR(r.spent));
+      const budgetTitle = escapeHTML(r.fullLabel + ' — Budget: ' + formatEUR(r.budget));
+      return `
+        <div class="bar-group">
+          <div class="bar-value">${r.spent > 0 ? escapeHTML(formatEUR(r.spent)) : ''}</div>
+          <div class="bar-pair">
+            <div class="bar spent" style="height:${hSpent}px" title="${spentTitle}"></div>
+            ${budgetApplicable ? `<div class="bar budget" style="height:${hBudget}px" title="${budgetTitle}"></div>` : ''}
+          </div>
+          <div class="bar-label">${escapeHTML(r.label)}</div>
+        </div>`;
+    }).join('');
+  }
+
+  function renderAnaTable(rows, budgetApplicable) {
+    const body = $('anaTableBody');
+    if (!rows.length) { body.innerHTML = '<tr><td colspan="8" class="muted">Aucune donnée.</td></tr>'; return; }
+    body.innerHTML = rows.map(r => {
+      const gap = r.budget - r.spent;
+      const pct = r.budget > 0 ? Math.round((r.spent / r.budget) * 100) : null;
+      const gapHtml = !budgetApplicable ? '<span class="muted">—</span>' : (gap >= 0 ? `<span class="pos">+${escapeHTML(formatEUR(gap))}</span>` : `<span class="neg">-${escapeHTML(formatEUR(Math.abs(gap)))}</span>`);
+      const pctHtml = !budgetApplicable || pct === null ? '<span class="muted">—</span>' : (pct > 100 ? `<span class="neg">${pct} %</span>` : `<span>${pct} %</span>`);
+      return `<tr>
+        <td>${escapeHTML(r.fullLabel)}</td>
+        <td class="num">${escapeHTML(formatEUR(r.spent))}</td>
+        <td class="num">${budgetApplicable ? escapeHTML(formatEUR(r.budget)) : '<span class="muted">—</span>'}</td>
+        <td class="num">${gapHtml}</td>
+        <td class="num">${pctHtml}</td>
+        <td class="num">${escapeHTML(formatEUR(r.indispensable))}</td>
+        <td class="num">${escapeHTML(formatEUR(r.besoin))}</td>
+        <td class="num">${escapeHTML(formatEUR(r.dispensable))}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  // ---------- PRICE EVOLUTION ----------
+  function getAllPricedProducts() {
+    const map = new Map();
+    for (const e of state.expenses) { // include observations too (price tracking)
+      if (!e.product || !e.refPrice || !e.refUnit) continue;
+      const key = normalizeName(e.product) + '||' + e.refUnit;
+      if (!map.has(key)) map.set(key, { key, product: e.product, refUnit: e.refUnit, count: 0 });
+      map.get(key).count++;
+    }
+    return Array.from(map.values()).sort((a,b)=> a.product.localeCompare(b.product,'fr') || a.refUnit.localeCompare(b.refUnit));
+  }
+
+  function setPricePreset(preset) {
+    const today = todayISO();
+    let from = '';
+    let to = today;
+    const d = new Date();
+    const iso = (dt) => { const off = dt.getTimezoneOffset(); return new Date(dt.getTime() - off*60000).toISOString().slice(0,10); };
+    if (preset === '3m') { const dt = new Date(d.getFullYear(), d.getMonth()-3, d.getDate()); from = iso(dt); }
+    else if (preset === '6m') { const dt = new Date(d.getFullYear(), d.getMonth()-6, d.getDate()); from = iso(dt); }
+    else if (preset === '12m') { const dt = new Date(d.getFullYear(), d.getMonth()-12, d.getDate()); from = iso(dt); }
+    else if (preset === '24m') { const dt = new Date(d.getFullYear(), d.getMonth()-24, d.getDate()); from = iso(dt); }
+    else if (preset === 'all') { from = ''; to = ''; }
+    priceState.preset = preset;
+    priceState.from = from;
+    priceState.to = to;
+    if ($('priceFrom')) $('priceFrom').value = from;
+    if ($('priceTo')) $('priceTo').value = to;
+  }
+
+  function renderPriceProductSelect() {
+    const sel = $('priceProduct');
+    if (!sel) return;
+    const products = getAllPricedProducts();
+    const prev = priceState.product || sel.value;
+    sel.innerHTML = products.length
+      ? products.map(p => `<option value="${escapeHTML(p.key)}">${escapeHTML(p.product)} (${escapeHTML(p.refUnit)}) · ${p.count}</option>`).join('')
+      : '<option value="">Aucun produit suivi</option>';
+    if (prev && products.some(p => p.key === prev)) sel.value = prev;
+    else if (products.length) sel.value = products[0].key;
+    priceState.product = sel.value;
+  }
+
+  function renderPriceStoreSelect(items) {
+    const sel = $('priceStore');
+    if (!sel) return;
+    const prev = sel.value || 'all';
+    const stores = [...new Set(items.map(e => (e.store || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
+    sel.innerHTML = '<option value="all">Toutes</option>' + stores.map(s => `<option value="${escapeHTML(s)}">${escapeHTML(s)}</option>`).join('');
+    if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
+    else sel.value = 'all';
+  }
+
+  function getPriceAnalysisItems() {
+    const key = $('priceProduct')?.value || priceState.product || '';
+    if (!key || !key.includes('||')) {
+      renderPriceStoreSelect([]);
+      return [];
+    }
+    const [nameKey, refUnit] = key.split('||');
+    let items = state.expenses.filter(e => e.product && e.refPrice && e.refUnit && normalizeName(e.product) === nameKey && e.refUnit === refUnit);
+    // store select based on all items for product
+    renderPriceStoreSelect(items);
+    const store = $('priceStore')?.value || 'all';
+    if (store !== 'all') items = items.filter(e => (e.store || '') === store);
+    // date filter
+    const preset = $('pricePreset')?.value || '12m';
+    if (preset !== 'custom') {
+      // apply preset values to inputs if changed
+      // but don't overwrite custom
+    }
+    const from = $('priceFrom')?.value || '';
+    const to = $('priceTo')?.value || '';
+    if (from) items = items.filter(e => (e.date || '') >= from);
+    if (to) items = items.filter(e => (e.date || '') <= to);
+    items.sort((a,b) => (a.date||'').localeCompare(b.date||'') || a.id.localeCompare(b.id));
+    return items;
+  }
+
+  function linearRegression(points) {
+    // points: [{x: daysSinceFirst, y: price}]
+    const n = points.length;
+    if (n < 2) return null;
+    let sumX=0,sumY=0,sumXY=0,sumXX=0;
+    for (const p of points) { sumX+=p.x; sumY+=p.y; sumXY+=p.x*p.y; sumXX+=p.x*p.x; }
+    const denom = (n*sumXX - sumX*sumX);
+    if (denom === 0) return { slope: 0, intercept: sumY/n };
+    const slope = (n*sumXY - sumX*sumY) / denom;
+    const intercept = (sumY - slope*sumX) / n;
+    return { slope, intercept };
+  }
+
+  function renderPriceAnalysis() {
+    if (!$('priceLineChart')) return;
+    renderPriceProductSelect();
+    const items = getPriceAnalysisItems();
+    const projDays = Number($('priceProjection')?.value || 0);
+
+    const last = items[items.length - 1];
+    const first = items[0];
+    if (!items.length) {
+      $('priceLast').textContent = '—'; $('priceLastMeta').textContent = 'Aucun relevé sur la période';
+      $('priceChange').textContent = '—'; $('priceChangeMeta').textContent = '';
+      $('priceMinMax').textContent = '—'; $('priceMinMaxMeta').textContent = '';
+      $('priceProjValue').textContent = '—'; $('priceProjMeta').textContent = 'Estimation linéaire (indicative)';
+      $('priceLineChart').innerHTML = '<div class="chart-empty">Ajoute des dépenses avec produit + quantité pour voir l’évolution des prix.</div>';
+      $('priceTableBody').innerHTML = '<tr><td colspan="6" class="muted">Aucune donnée.</td></tr>';
+      return;
+    }
+
+    const refUnit = last.refUnit || '';
+    $('priceLast').textContent = formatNumberFR(last.refPrice, last.refPrice < 1 ? 3 : 2) + ' €/' + refUnit;
+    $('priceLastMeta').textContent = formatDateLong(last.date) + (last.store ? ' · ' + last.store : '');
+
+    if (items.length >= 2) {
+      const diff = last.refPrice - first.refPrice;
+      const pct = first.refPrice > 0 ? (diff / first.refPrice) * 100 : 0;
+      const sign = diff > 0 ? '+' : '';
+      $('priceChange').textContent = sign + formatNumberFR(pct, 1) + ' %';
+      $('priceChange').style.color = diff > 0.001 ? 'var(--danger)' : (diff < -0.001 ? '#25634a' : '');
+      $('priceChangeMeta').textContent = (diff >= 0 ? '+' : '') + formatNumberFR(diff, 3) + ' €/' + refUnit + ' depuis ' + formatDateShort(first.date);
+    } else {
+      $('priceChange').textContent = '—';
+      $('priceChange').style.color = '';
+      $('priceChangeMeta').textContent = 'Un seul relevé';
+    }
+
+    const min = Math.min(...items.map(e => e.refPrice));
+    const max = Math.max(...items.map(e => e.refPrice));
+    $('priceMinMax').textContent = formatNumberFR(min, min < 1 ? 3 : 2) + ' / ' + formatNumberFR(max, max < 1 ? 3 : 2);
+    $('priceMinMaxMeta').textContent = '€/' + refUnit + ' sur la période';
+
+    // regression / projection
+    const t0 = new Date(first.date + 'T00:00:00').getTime();
+    const points = items.map(e => ({ x: (new Date(e.date + 'T00:00:00').getTime() - t0) / 86400000, y: e.refPrice, e }));
+    const reg = linearRegression(points);
+    let proj = null;
+    if (reg && projDays > 0) {
+      const lastX = points[points.length - 1].x;
+      const projX = lastX + projDays;
+      proj = { x: projX, y: Math.max(0, reg.intercept + reg.slope * projX), days: projDays };
+      $('priceProjValue').textContent = formatNumberFR(proj.y, proj.y < 1 ? 3 : 2) + ' €/' + refUnit;
+      const delta = proj.y - last.refPrice;
+      const pct = last.refPrice > 0 ? (delta / last.refPrice) * 100 : 0;
+      $('priceProjMeta').textContent = (delta >= 0 ? '+' : '') + formatNumberFR(pct, 1) + ' % dans ' + projDays + ' j (tendance linéaire)';
+    } else {
+      $('priceProjValue').textContent = '—';
+      $('priceProjMeta').textContent = projDays > 0 ? 'Pas assez de relevés pour projeter' : 'Projection désactivée';
+    }
+
+    renderPriceLineChart(points, proj, refUnit);
+    renderPriceTable(items, refUnit);
+  }
+
+  function renderPriceLineChart(points, proj, refUnit) {
+    const el = $('priceLineChart');
+    const W = 900, H = 320, pad = { l: 58, r: 24, t: 18, b: 36 };
+    const allY = points.map(p=>p.y).concat(proj ? [proj.y] : []);
+    const minY = Math.min(...allY);
+    const maxY = Math.max(...allY);
+    const yPad = Math.max(0.05, (maxY - minY) * 0.15);
+    const y0 = Math.max(0, minY - yPad);
+    const y1 = maxY + yPad || 1;
+    const minX = 0;
+    const maxX = Math.max(...points.map(p=>p.x), proj ? proj.x : 0, 1);
+    const x = (vx) => pad.l + ((vx - minX) / (maxX - minX || 1)) * (W - pad.l - pad.r);
+    const y = (vy) => pad.t + (1 - (vy - y0) / (y1 - y0 || 1)) * (H - pad.t - pad.b);
+
+    const path = points.map((p,i) => (i===0?'M':'L') + x(p.x).toFixed(1) + ' ' + y(p.y).toFixed(1)).join(' ');
+    const projPath = (proj && points.length) ? ('M' + x(points[points.length-1].x).toFixed(1) + ' ' + y(points[points.length-1].y).toFixed(1) + ' L' + x(proj.x).toFixed(1) + ' ' + y(proj.y).toFixed(1)) : '';
+    const dots = points.map(p => `<circle cx="${x(p.x).toFixed(1)}" cy="${y(p.y).toFixed(1)}" r="3.5" fill="#c94b4b"><title>${escapeHTML(p.e.date + ' : ' + formatNumberFR(p.y,3) + ' €/' + refUnit + (p.e.store ? ' ('+p.e.store+')':''))}</title></circle>`).join('');
+
+    // y grid
+    const ticks = 4;
+    let grid = '';
+    for (let i=0;i<=ticks;i++) {
+      const vy = y0 + ((y1-y0) * i / ticks);
+      const yy = y(vy);
+      grid += `<line x1="${pad.l}" y1="${yy.toFixed(1)}" x2="${W-pad.r}" y2="${yy.toFixed(1)}" stroke="#efe7e3" />`;
+      grid += `<text x="${pad.l-8}" y="${(yy+4).toFixed(1)}" text-anchor="end" font-size="11" fill="#8a827d">${escapeHTML(formatNumberFR(vy, vy < 1 ? 3 : 2))}</text>`;
+    }
+    // x labels (first/middle/last)
+    const labels = [];
+    const labelIdx = [0, Math.floor((points.length-1)/2), points.length-1].filter((v,i,a)=>a.indexOf(v)===i);
+    for (const i of labelIdx) {
+      const p = points[i];
+      labels.push(`<text x="${x(p.x).toFixed(1)}" y="${H-8}" text-anchor="middle" font-size="11" fill="#8a827d">${escapeHTML(formatDateShort(p.e.date))}</text>`);
+    }
+    if (proj) {
+      labels.push(`<text x="${x(proj.x).toFixed(1)}" y="${H-8}" text-anchor="middle" font-size="11" fill="#b07a76">+${proj.days}j</text>`);
+    }
+
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Évolution du prix">
+      ${grid}
+      <path d="${path}" fill="none" stroke="#c94b4b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      ${projPath ? `<path d="${projPath}" fill="none" stroke="#d08a84" stroke-width="2" stroke-dasharray="6 5"/>` : ''}
+      ${proj ? `<circle cx="${x(proj.x).toFixed(1)}" cy="${y(proj.y).toFixed(1)}" r="3.5" fill="#fff" stroke="#d08a84" stroke-width="2"><title>Projection: ${escapeHTML(formatNumberFR(proj.y,3))} €/${escapeHTML(refUnit)}</title></circle>` : ''}
+      ${dots}
+      ${labels.join('')}
+    </svg>`;
+  }
+
+  function renderPriceTable(items, refUnit) {
+    const body = $('priceTableBody');
+    const rows = items.slice().reverse();
+    body.innerHTML = rows.map((e, idx) => {
+      const prev = rows[idx + 1]; // previous in time (older)
+      let evo = '<span class="muted">—</span>';
+      if (prev) {
+        const diff = e.refPrice - prev.refPrice;
+        const pct = prev.refPrice ? (diff / prev.refPrice) * 100 : 0;
+        if (Math.abs(pct) < 0.5) evo = '<span class="muted">Stable</span>';
+        else if (diff > 0) evo = `<span class="neg">▲ +${formatNumberFR(pct,1)} %</span>`;
+        else evo = `<span class="pos">▼ ${formatNumberFR(pct,1)} %</span>`;
+      }
+      const qty = e.qty != null ? (String(e.qty).replace('.', ',') + ' ' + (e.unit || '')) : '—';
+      return `<tr>
+        <td>${escapeHTML(formatDateShort(e.date))}</td>
+        <td>${escapeHTML(e.store || '—')}</td>
+        <td>${escapeHTML(qty)}</td>
+        <td class="num">${escapeHTML(formatEUR(e.amountCents))}</td>
+        <td class="num">${escapeHTML(formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2))} €/${escapeHTML(refUnit)}</td>
+        <td class="num">${evo}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="6" class="muted">Aucune donnée.</td></tr>';
+  }
+
+  // ---------- INIT ----------
+  function init() {
+    bindEvents();
+    setAnaPreset('6m');
+    setPricePreset('12m');
+    // initial navigation state (no history)
+    navigate('home', { push: false, scroll: false });
+    // Register service worker? No, file:// breaks it; skip.
+    console.log('Yusuan 预算 ready', { expenses: state.expenses.length, prestations: state.prestations.length });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+
+})();

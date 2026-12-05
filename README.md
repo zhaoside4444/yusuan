@@ -1,0 +1,60 @@
+# Yusuan 预算
+
+Application web de suivi de budget et de dépenses, pensée pour un usage personnel et professionnel (prestations avec acompte, dépenses perso/pro, suivi des prix, listes de courses, analyse et projections).
+
+> MVP web (HTML/CSS/JS, sans dépendance, sans build) — testé sur Chrome/Edge. Objectif à terme : application Android (Kotlin + Compose).
+
+## Fonctionnalités
+
+- **Accueil** : budget du mois, dépenses, reste à dépenser, répartition Pro/Perso, dernières dépenses.
+- **Prestations** : acompte, budget, total, marge, reste à facturer, alertes à 70 / 90 / 100 % pour ne pas dépasser l'acompte.
+- **Dépenses** : catégorie obligatoire, niveau de nécessité (indispensable / besoin / dispensable), Pro ou Perso, rattachement à une prestation, quantité + unité + prix de référence (€/kg, €/L, €/pièce).
+- **Prix** : historique des prix de référence par produit et par enseigne.
+  - **Achat réel** : impacte le budget.
+  - **Relevé de prix** : prix constaté (magasin, prospectus), **sans impact budget**, pour suivre le marché.
+- **Listes de courses** : listes rattachables à une prestation et/ou au budget d'un mois, prix optionnel, quantités modifiables, article indisponible, fusion des doublons, conversion des articles cochés en dépenses réelles.
+- **Budget** : budget global mensuel modifiable (exception pour un mois ou valeur par défaut), enveloppes par catégorie, abonnements et crédits (date de début, jour d'échéance, période de remboursement/engagement).
+- **Analyse** : comparateur dépenses / budget sur 3, 6, 12 mois, année en cours, année précédente ou période personnalisée ; évolution des prix avec projection (+30 / +90 / +180 jours).
+- **Données** : stockage local (`localStorage`, clé `yusuan_v1`), export CSV, sauvegarde/restauration JSON, réinitialisation avec données de démonstration.
+- **Navigation** : barre inférieure `Accueil`, `Courses`, `+`, `Budget`, `Plus`, avec bouton retour (ferme d'abord le panneau ouvert).
+
+## Lancer l'application
+
+Aucune installation nécessaire.
+
+```bash
+# à la racine du projet
+python -m http.server 8765
+```
+
+Puis ouvrir <http://localhost:8765/index.html>.
+
+> Un simple double-clic sur `index.html` fonctionne aussi, mais un serveur local évite les restrictions du navigateur (`file://`).
+
+## Structure
+
+| Fichier | Rôle |
+| --- | --- |
+| `index.html` | Structure de l'interface, pages et modales |
+| `styles.css` | Styles (thème clair, responsive mobile) |
+| `app.js` | État, logique métier, rendu, migrations, export/import |
+| `manifest.json` | Métadonnées PWA |
+| `favicon.svg` | Icône (算 rouge sur fond blanc) |
+
+## Données et confidentialité
+
+- Toutes les données restent **locales** dans le navigateur. Aucun serveur, aucun compte.
+- Sauvegarde recommandée : `Plus → Exporter JSON` avant de vider le cache du navigateur.
+- Les montants sont stockés en **centimes** (entiers) pour éviter les erreurs d'arrondi.
+
+## Limites connues (MVP)
+
+- Pas encore d'OCR de ticket ni de classification automatique par IA.
+- Pas de synchronisation multi-appareils.
+- Stockage lié au navigateur utilisé (pas de base de données).
+
+## Pistes
+
+- Application Android native (Kotlin + Compose).
+- OCR de tickets + catégorisation assistée.
+- Distribution de l'APK via GitHub Releases.

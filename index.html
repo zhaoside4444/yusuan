@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#c62828">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Yusuan 预算 - Suivi budget</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500;700&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="icon-btn back-btn" id="btnBack" title="Retour" aria-label="Retour à l'écran précédent">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <div class="brand" id="brandHome" role="button" tabindex="0">
+          <div class="brand-mark" aria-hidden="true">算</div>
+          <div class="brand-text">
+            <div class="brand-name">Yusuan <span class="brand-cn">预算</span></div>
+            <div class="brand-sub" id="topbarSubtitle">Suivi des dépenses & prestations</div>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btnExport" title="Exporter CSV" aria-label="Exporter CSV">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M5 17v2h14v-2"/></svg>
+        </button>
+        <button class="icon-btn" id="btnSettings" title="Réglages" aria-label="Réglages">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2.1-1.6-1.5-2.6-2.4 1a7 7 0 0 0-1.7-1l-.3-2.6h-3l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-1.5 2.6L5.1 11a7 7 0 0 0 0 2l-2.1 1.6 1.5 2.6 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h3l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 1.5-2.6L18.9 13a7 7 0 0 0 .1-1Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- ACCUEIL -->
+      <section class="page active" id="page-home">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Vue d'ensemble</p>
+            <h1>Tableau de bord</h1>
+          </div>
+          <div class="month-picker">
+            <button class="icon-btn small" id="prevMonth" aria-label="Mois précédent">&#8249;</button>
+            <span id="monthLabel" class="month-label"></span>
+            <button class="icon-btn small" id="nextMonth" aria-label="Mois suivant">&#8250;</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card accent">
+            <div class="kpi-label">Reste à vivre / jour</div>
+            <div class="kpi-value" id="kpiPerDay">—</div>
+            <div class="kpi-meta" id="kpiPerDayMeta">Budget restant ÷ jours restants</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Dépensé ce mois</div>
+            <div class="kpi-value" id="kpiSpent">—</div>
+            <div class="kpi-meta" id="kpiSpentMeta"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Budget du mois</div>
+            <div class="kpi-value" id="kpiBudget">—</div>
+            <div class="kpi-meta" id="kpiBudgetMeta"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Coût du dispensable</div>
+            <div class="kpi-value" id="kpiDispensable">—</div>
+            <div class="kpi-meta" id="kpiDispensableMeta">Sur le mois sélectionné</div>
+          </div>
+        </div>
+
+        <div class="panel-grid">
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Répartition par nécessité</h2>
+              <span class="pill muted" id="necessityTotal"></span>
+            </div>
+            <div class="necessity-layout">
+              <div class="donut-wrap">
+                <svg class="donut" id="necessityDonut" viewBox="0 0 42 42">
+                  <circle class="donut-ring" cx="21" cy="21" r="15.9155" fill="transparent" stroke="#eee8e4" stroke-width="5"></circle>
+                  <circle class="donut-seg seg-indispensable" cx="21" cy="21" r="15.9155" fill="transparent" stroke-width="5" stroke-dasharray="0 100" stroke-dashoffset="25"></circle>
+                  <circle class="donut-seg seg-besoin" cx="21" cy="21" r="15.9155" fill="transparent" stroke-width="5" stroke-dasharray="0 100" stroke-dashoffset="25"></circle>
+                  <circle class="donut-seg seg-dispensable" cx="21" cy="21" r="15.9155" fill="transparent" stroke-width="5" stroke-dasharray="0 100" stroke-dashoffset="25"></circle>
+                </svg>
+                <div class="donut-center">
+                  <div class="donut-center-value" id="donutCenterValue">0 €</div>
+                  <div class="donut-center-label">Total</div>
+                </div>
+              </div>
+              <div class="necessity-legend" id="necessityLegend"></div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Alertes prestations</h2>
+              <span class="pill muted" id="alertCount">0</span>
+            </div>
+            <div id="alertsList" class="alerts-list"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Dernières dépenses</h2>
+            <button class="link-btn" data-nav="depenses">Voir tout</button>
+          </div>
+          <div id="recentExpenses" class="expense-list"></div>
+        </div>
+      </section>
+      <!-- PRESTATIONS -->
+      <section class="page" id="page-prestations">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Pro</p>
+            <h1>Prestations</h1>
+          </div>
+          <button class="btn primary" id="btnNewPrestation">+ Nouvelle prestation</button>
+        </div>
+        <div class="filter-bar">
+          <div class="segmented" id="prestationStatusFilter">
+            <button class="seg active" data-status="all">Toutes</button>
+            <button class="seg" data-status="en_cours">En cours</button>
+            <button class="seg" data-status="livree">Livrées</button>
+            <button class="seg" data-status="payee">Payées</button>
+          </div>
+        </div>
+        <div id="prestationsList" class="prestation-list"></div>
+      </section>
+
+      <!-- COURSES -->
+      <section class="page" id="page-courses">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Préparation des achats</p>
+            <h1>Liste de courses</h1>
+          </div>
+          <button class="btn primary" id="btnNewList">+ Nouvelle liste</button>
+        </div>
+
+        <div class="panel">
+          <div class="shopping-layout">
+            <div class="shopping-lists">
+              <div class="panel-head compact">
+                <h2>Mes listes</h2>
+                <span class="pill muted" id="shoppingListsCount">0</span>
+              </div>
+              <div id="shoppingLists" class="shopping-lists-items"></div>
+            </div>
+
+            <div class="shopping-detail">
+              <div class="panel-head compact">
+                <div>
+                  <h2 id="shoppingListTitle">Aucune liste sélectionnée</h2>
+                  <p class="muted small" id="shoppingListMeta" style="margin-top:4px">Crée une liste pour préparer un achat (perso ou prestation).</p>
+                </div>
+                <div class="shopping-detail-actions" id="shoppingDetailActions" style="display:none">
+                  <button class="btn ghost small-btn" id="btnEditList">Modifier</button>
+                  <button class="btn danger ghost small-btn" id="btnDeleteList">Supprimer</button>
+                </div>
+              </div>
+
+              <div id="shoppingBudgetBox" class="shopping-budget-box" style="display:none"></div>
+
+              <div id="shoppingAddBar" class="shopping-add-bar" style="display:none">
+                <input type="text" class="input" id="shopItemName" placeholder="Ajouter un article (ex. Tomates)" list="shoppingProductDatalist" autocomplete="off">
+                <datalist id="shoppingProductDatalist"></datalist>
+                <input type="text" inputmode="decimal" class="input" id="shopItemQty" placeholder="Qté">
+                <select class="input" id="shopItemUnit">
+                  <option value="">Unité</option>
+                  <option value="piece">pièce</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="ml">ml</option>
+                  <option value="cl">cl</option>
+                  <option value="L">L</option>
+                </select>
+                <input type="text" inputmode="decimal" class="input" id="shopItemPrice" placeholder="Prix € (optionnel)">
+                <select class="input" id="shopItemNecessity">
+                  <option value="indispensable">Indispensable</option>
+                  <option value="besoin" selected>Besoin</option>
+                  <option value="dispensable">Dispensable</option>
+                </select>
+                <button class="btn primary" id="btnAddShopItem">Ajouter</button>
+              </div>
+              <p class="muted small" id="shoppingAddHint" style="display:none;margin:-4px 0 10px">Prix inconnu ? Laisse vide et saisis-le en magasin. Tu peux modifier quantité/prix ensuite.</p>
+
+              <div id="shoppingItems" class="shopping-items">
+                <div class="empty-state" style="padding:18px 0">Sélectionne ou crée une liste.</div>
+              </div>
+
+              <div class="shopping-footer" id="shoppingFooter" style="display:none">
+                <div class="shopping-totals" id="shoppingTotals"></div>
+                <div class="shopping-footer-actions">
+                  <button class="btn ghost" id="btnConvertChecked">Convertir cochés en dépenses</button>
+                  <button class="btn ghost" id="btnClearChecked">Retirer cochés</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="muted small" style="margin: 0 4px">Astuce : rattache une liste à une prestation pour voir le reste d'acompte, ou au budget perso du mois pour voir le reste disponible avant d'acheter. La conversion crée des dépenses (les articles restent cochés).</p>
+      </section>
+
+      <!-- DEPENSES -->
+      <section class="page" id="page-depenses">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Suivi</p>
+            <h1>Dépenses</h1>
+          </div>
+          <button class="btn primary" id="btnNewExpense">+ Nouvelle dépense</button>
+        </div>
+        <div class="filter-bar wrap">
+          <input type="search" class="input search" id="expenseSearch" placeholder="Rechercher (libellé, produit, enseigne)…">
+          <select class="input" id="filterDomain">
+            <option value="all">Pro & Perso</option>
+            <option value="PRO">Pro</option>
+            <option value="PERSO">Perso</option>
+          </select>
+          <select class="input" id="filterNecessity">
+            <option value="all">Tous les niveaux</option>
+            <option value="indispensable">Indispensable</option>
+            <option value="besoin">Besoin</option>
+            <option value="dispensable">Dispensable</option>
+          </select>
+          <select class="input" id="filterCategory"></select>
+          <select class="input" id="filterPrestation"></select>
+        </div>
+        <div class="summary-strip" id="expenseSummary"></div>
+        <div id="expensesList" class="expense-list"></div>
+      </section>
+
+      <!-- PRIX -->
+      <section class="page" id="page-prix">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Suivi des prix</p>
+            <h1>Prix au kg / L</h1>
+          </div>
+          <button class="btn primary" id="btnNewPriceObs">+ Relevé de prix</button>
+        </div>
+        <div class="panel soft-note">
+          <div class="soft-note-icon">ℹ</div>
+          <div>
+            <strong>Comment ça marche.</strong> Saisis un prix sur une dépense (achat réel) ou ajoute un <strong>relevé de prix</strong> (constaté en magasin/prospectus, sans impact sur le budget). Yusuan calcule le prix de référence (€/kg, €/L, €/pièce) pour suivre l'évolution.
+          </div>
+        </div>
+        <div id="priceList" class="price-list"></div>
+      </section>
+
+      <!-- BUDGET -->
+      <section class="page" id="page-budget">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Enveloppes</p>
+            <h1>Budget du mois</h1>
+          </div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <div class="month-picker">
+              <button class="icon-btn small" id="prevMonthBudget" aria-label="Mois précédent">&#8249;</button>
+              <span id="monthLabelBudget" class="month-label"></span>
+              <button class="icon-btn small" id="nextMonthBudget" aria-label="Mois suivant">&#8250;</button>
+            </div>
+            <button class="btn primary" id="btnNewEnvelope">+ Enveloppe</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Budget global du mois</h2>
+            <span class="pill muted" id="budgetMonthPill"></span>
+          </div>
+          <div class="budget-global-box">
+            <div class="budget-global-main">
+              <label class="field" style="margin:0;max-width:260px">
+                <span>Montant pour <span id="budgetMonthName"></span></span>
+                <input type="text" inputmode="decimal" class="input" id="monthlyBudgetInput" placeholder="ex. 1 200,00">
+              </label>
+              <div class="budget-global-actions">
+                <button class="btn primary" id="btnSaveMonthBudget">Appliquer à ce mois</button>
+                <button class="btn ghost" id="btnSaveDefaultBudget">Définir par défaut</button>
+                <button class="btn ghost" id="btnClearMonthBudget">Retirer l'exception</button>
+              </div>
+            </div>
+            <p class="muted small" id="budgetGlobalHint" style="margin-top:10px"></p>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Enveloppes mensuelles</h2>
+            <span class="pill muted" id="envelopeMonthLabel"></span>
+          </div>
+          <div id="envelopesList" class="envelopes-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Abonnements & crédits</h2>
+              <p class="muted small" style="margin-top:4px">Suivez les échéances avec date de début et période de remboursement/engagement.</p>
+            </div>
+            <button class="btn ghost" id="btnNewRecurring">+ Ajouter</button>
+          </div>
+          <div id="recurringList" class="recurring-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Répartition Pro / Perso</h2>
+          </div>
+          <div id="domainSplit" class="domain-split"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Dépenses par catégorie</h2>
+          </div>
+          <div id="categoryBreakdown" class="category-breakdown"></div>
+        </div>
+      </section>
+
+      <!-- ANALYSE -->
+      <section class="page" id="page-analyse">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Comparaison & évolution</p>
+            <h1>Analyse</h1>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Comparateur dépenses / budgets</h2>
+              <p class="muted small" style="margin-top:4px">Compare les dépenses réelles aux budgets sur une période (mois ou années) pour voir les écarts et tendances.</p>
+            </div>
+          </div>
+          <div class="analysis-controls">
+            <label class="field">
+              <span>Période</span>
+              <select class="input" id="anaPreset">
+                <option value="3m">3 derniers mois</option>
+                <option value="6m" selected>6 derniers mois</option>
+                <option value="12m">12 derniers mois</option>
+                <option value="ytd">Année en cours</option>
+                <option value="prevyear">Année précédente</option>
+                <option value="custom">Personnalisée</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Du (mois)</span>
+              <input type="month" class="input" id="anaFrom">
+            </label>
+            <label class="field">
+              <span>Au (mois)</span>
+              <input type="month" class="input" id="anaTo">
+            </label>
+            <label class="field">
+              <span>Regrouper par</span>
+              <select class="input" id="anaGroup">
+                <option value="month" selected>Mois</option>
+                <option value="year">Année</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Domaine</span>
+              <select class="input" id="anaDomain">
+                <option value="all">Pro & Perso</option>
+                <option value="PRO">Pro</option>
+                <option value="PERSO">Perso</option>
+              </select>
+            </label>
+          </div>
+          <div class="kpi-grid analysis-kpis">
+            <div class="kpi-card">
+              <div class="kpi-label">Dépenses (période)</div>
+              <div class="kpi-value" id="anaSpent">—</div>
+              <div class="kpi-meta" id="anaSpentMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Budgets (période)</div>
+              <div class="kpi-value" id="anaBudget">—</div>
+              <div class="kpi-meta" id="anaBudgetMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Écart</div>
+              <div class="kpi-value" id="anaGap">—</div>
+              <div class="kpi-meta" id="anaGapMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Moyenne / mois</div>
+              <div class="kpi-value" id="anaAvg">—</div>
+              <div class="kpi-meta" id="anaAvgMeta"></div>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <div class="chart-legend">
+              <span class="legend-chip"><span class="swatch spent"></span>Dépenses</span>
+              <span class="legend-chip"><span class="swatch budget"></span>Budget</span>
+            </div>
+            <div id="anaBarChart" class="bar-chart"></div>
+          </div>
+          <div class="table-wrap">
+            <table class="ana-table">
+              <thead>
+                <tr>
+                  <th>Période</th>
+                  <th>Dépenses</th>
+                  <th>Budget</th>
+                  <th>Écart</th>
+                  <th>% budget</th>
+                  <th>Indispensable</th>
+                  <th>Besoin</th>
+                  <th>Dispensable</th>
+                </tr>
+              </thead>
+              <tbody id="anaTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Évolution des prix</h2>
+              <p class="muted small" style="margin-top:4px">Suivez l'évolution d'un produit (ex. légumes) sur plusieurs semaines/mois/années et visualisez une projection indicative.</p>
+            </div>
+          </div>
+          <div class="analysis-controls">
+            <label class="field">
+              <span>Produit</span>
+              <select class="input" id="priceProduct"></select>
+            </label>
+            <label class="field">
+              <span>Enseigne</span>
+              <select class="input" id="priceStore">
+                <option value="all">Toutes</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Période</span>
+              <select class="input" id="pricePreset">
+                <option value="3m">3 derniers mois</option>
+                <option value="6m">6 derniers mois</option>
+                <option value="12m" selected>12 derniers mois</option>
+                <option value="24m">24 mois</option>
+                <option value="all">Tout l'historique</option>
+                <option value="custom">Personnalisée</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Du</span>
+              <input type="date" class="input" id="priceFrom">
+            </label>
+            <label class="field">
+              <span>Au</span>
+              <input type="date" class="input" id="priceTo">
+            </label>
+            <label class="field">
+              <span>Projection</span>
+              <select class="input" id="priceProjection">
+                <option value="0">Aucune</option>
+                <option value="30">+30 jours</option>
+                <option value="90" selected>+3 mois</option>
+                <option value="180">+6 mois</option>
+              </select>
+            </label>
+          </div>
+          <div class="kpi-grid analysis-kpis">
+            <div class="kpi-card">
+              <div class="kpi-label">Dernier prix</div>
+              <div class="kpi-value" id="priceLast">—</div>
+              <div class="kpi-meta" id="priceLastMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Variation</div>
+              <div class="kpi-value" id="priceChange">—</div>
+              <div class="kpi-meta" id="priceChangeMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Min / Max</div>
+              <div class="kpi-value" id="priceMinMax">—</div>
+              <div class="kpi-meta" id="priceMinMaxMeta"></div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Projection</div>
+              <div class="kpi-value" id="priceProjValue">—</div>
+              <div class="kpi-meta" id="priceProjMeta">Estimation linéaire (indicative)</div>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <div class="chart-legend">
+              <span class="legend-chip"><span class="swatch price"></span>Prix relevé</span>
+              <span class="legend-chip"><span class="swatch proj"></span>Projection</span>
+            </div>
+            <div id="priceLineChart" class="line-chart"></div>
+          </div>
+          <div class="table-wrap">
+            <table class="ana-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Enseigne</th>
+                  <th>Quantité</th>
+                  <th>Prix payé</th>
+                  <th>Prix de référence</th>
+                  <th>Évolution</th>
+                </tr>
+              </thead>
+              <tbody id="priceTableBody"></tbody>
+            </table>
+          </div>
+          <p class="muted small" style="margin-top:12px">La projection est une estimation simple basée sur la tendance linéaire des relevés observés. Les prix réels (surtout légumes) peuvent varier selon saison, météo, offre et enseigne.</p>
+        </div>
+      </section>
+
+      <!-- PLUS -->
+      <section class="page" id="page-plus">
+        <div class="page-head">
+          <div>
+            <p class="eyebrow">Menu</p>
+            <h1>Plus</h1>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Outils</h2>
+          </div>
+          <div class="more-list">
+            <button class="more-item" data-nav="prestations">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 7h10v14H7z"/><path d="M9 3h6v4H9z"/><path d="M9 11h6M9 15h4"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Prestations</div>
+                <div class="more-desc">Acomptes, marges et dépenses liées</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+            <button class="more-item" data-nav="depenses">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Dépenses</div>
+                <div class="more-desc">Historique complet et filtres</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+            <button class="more-item" data-nav="prix">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z"/><circle cx="7" cy="7" r="1"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Prix</div>
+                <div class="more-desc">Suivi au kg / L et historique</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+            <button class="more-item" data-nav="analyse">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16"/><path d="M7 16V8"/><path d="M12 16V5"/><path d="M17 16v-10"/><path d="M7 11l5-4 5 3"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Analyse</div>
+                <div class="more-desc">Comparer budgets, dépenses et prix sur la durée</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Données & réglages</h2>
+          </div>
+          <div class="more-list">
+            <button class="more-item" id="moreSettings">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2.1-1.6-1.5-2.6-2.4 1a7 7 0 0 0-1.7-1l-.3-2.6h-3l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-1.5 2.6L5.1 11a7 7 0 0 0 0 2l-2.1 1.6 1.5 2.6 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h3l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 1.5-2.6L18.9 13a7 7 0 0 0 .1-1Z"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Réglages</div>
+                <div class="more-desc">Budget par défaut, sauvegarde, options</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+            <button class="more-item" id="moreExportCsv">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0 4-4m-4 4-4-4"/><path d="M5 17v2h14v-2"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Exporter les dépenses (CSV)</div>
+                <div class="more-desc">Pour tableur ou comptabilité</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- BOTTOM NAV -->
+    <nav class="bottom-nav" id="bottomNav">
+      <button class="nav-item active" data-page="home">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg>
+        <span>Accueil</span>
+      </button>
+      <button class="nav-item" data-page="courses">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6h15l-1.5 9h-13z"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/><path d="M6 6 5 3H2"/></svg>
+        <span>Courses</span>
+      </button>
+      <button class="nav-fab" id="fabAdd" aria-label="Ajouter une dépense">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="nav-item" data-page="budget">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16v10H4z"/><path d="M8 7V5h8v2"/><circle cx="12" cy="12" r="2"/></svg>
+        <span>Budget</span>
+      </button>
+      <button class="nav-item" data-page="plus" id="navMore">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>
+        <span>Plus</span>
+      </button>
+    </nav>
+  </div>
+  <!-- MODAL: DEPENSE -->
+  <div class="modal-overlay" id="expenseModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="expenseModalTitle">Nouvelle dépense</h2>
+        <button class="icon-btn close-modal" data-close="expenseModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="expenseForm" class="form">
+        <input type="hidden" id="expenseId">
+        <div class="form-row">
+          <label class="field">
+            <span>Montant (€)</span>
+            <input type="text" inputmode="decimal" class="input input-amount" id="expenseAmount" placeholder="0,00" required autocomplete="off">
+            <span class="field-hint">Astuce : calculatrice intégrée, ex. <code>3*2,50+1,20</code></span>
+          </label>
+          <label class="field">
+            <span>Date</span>
+            <input type="date" class="input" id="expenseDate" required>
+          </label>
+        </div>
+        <label class="field">
+          <span>Libellé</span>
+          <input type="text" class="input" id="expenseLabel" placeholder="Ex. Blanc de poulet, plein SP95…" required>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Catégorie</span>
+            <select class="input" id="expenseCategory" required></select>
+          </label>
+          <label class="field">
+            <span>Domaine</span>
+            <select class="input" id="expenseDomain">
+              <option value="PERSO">Perso</option>
+              <option value="PRO">Pro</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="field">
+          <span>Niveau de nécessité</span>
+          <div class="necessity-picker" id="necessityPicker">
+            <label class="necessity-option n-indispensable">
+              <input type="radio" name="necessity" value="indispensable">
+              <span class="necessity-chip"><span class="n-dot"></span>Indispensable</span>
+            </label>
+            <label class="necessity-option n-besoin">
+              <input type="radio" name="necessity" value="besoin" checked>
+              <span class="necessity-chip"><span class="n-dot"></span>Besoin</span>
+            </label>
+            <label class="necessity-option n-dispensable">
+              <input type="radio" name="necessity" value="dispensable">
+              <span class="necessity-chip"><span class="n-dot"></span>Dispensable</span>
+            </label>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Rattacher à une prestation (optionnel)</span>
+          <select class="input" id="expensePrestation">
+            <option value="">— Aucune —</option>
+          </select>
+        </label>
+
+        <details class="details-block" id="priceDetails">
+          <summary>Prix au poids / volume (optionnel)</summary>
+          <div class="details-body">
+            <div class="form-row">
+              <label class="field">
+                <span>Quantité</span>
+                <input type="text" inputmode="decimal" class="input" id="expenseQty" placeholder="ex. 500">
+              </label>
+              <label class="field">
+                <span>Unité</span>
+                <select class="input" id="expenseUnit">
+                  <option value="">—</option>
+                  <option value="g">g</option>
+                  <option value="kg">kg</option>
+                  <option value="ml">ml</option>
+                  <option value="cl">cl</option>
+                  <option value="L">L</option>
+                  <option value="piece">pièce</option>
+                </select>
+              </label>
+            </div>
+            <div class="price-ref-preview" id="priceRefPreview">Saisis un montant + une quantité pour calculer le prix de référence.</div>
+            <label class="field">
+              <span>Produit (pour suivre l'évolution)</span>
+              <input type="text" class="input" id="expenseProduct" placeholder="Ex. Lait demi-écrémé, Poulet fermier…" list="productDatalist">
+              <datalist id="productDatalist"></datalist>
+            </label>
+            <label class="field">
+              <span>Enseigne</span>
+              <input type="text" class="input" id="expenseStore" placeholder="Ex. Leclerc, Carrefour…" list="storeDatalist">
+              <datalist id="storeDatalist"></datalist>
+            </label>
+          </div>
+        </details>
+
+        <label class="field">
+          <span>Note (optionnel)</span>
+          <input type="text" class="input" id="expenseNote" placeholder="Remarque, n° ticket…">
+        </label>
+
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeleteExpense" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="expenseModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+  <!-- MODAL: PRESTATION -->
+  <div class="modal-overlay" id="prestationModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="prestationModalTitle">Nouvelle prestation</h2>
+        <button class="icon-btn close-modal" data-close="prestationModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="prestationForm" class="form">
+        <input type="hidden" id="prestationId">
+        <label class="field">
+          <span>Nom de la prestation</span>
+          <input type="text" class="input" id="prestationName" placeholder="Ex. Buffet anniversaire 30 pers." required>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Client (optionnel)</span>
+            <input type="text" class="input" id="prestationClient" placeholder="Nom du client">
+          </label>
+          <label class="field">
+            <span>Date</span>
+            <input type="date" class="input" id="prestationDate">
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Montant total facturé (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="prestationTotal" placeholder="0,00">
+            <span class="field-hint">Le montant total convenu avec le client.</span>
+          </label>
+          <label class="field">
+            <span>Acompte reçu (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="prestationDeposit" placeholder="0,00">
+            <span class="field-hint">Le plafond à ne pas dépasser pour les achats.</span>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Budget prévu / achats (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="prestationBudget" placeholder="0,00">
+          </label>
+          <label class="field">
+            <span>Statut</span>
+            <select class="input" id="prestationStatus">
+              <option value="devis">Devis</option>
+              <option value="en_cours" selected>En cours</option>
+              <option value="livree">Livrée</option>
+              <option value="payee">Payée</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Note</span>
+          <input type="text" class="input" id="prestationNote" placeholder="Menu, contraintes, etc.">
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeletePrestation" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="prestationModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: PRESTATION DETAIL -->
+  <div class="modal-overlay" id="prestationDetailModal">
+    <div class="modal sheet large">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="prestationDetailTitle">Prestation</h2>
+        <div class="modal-head-actions">
+          <button class="btn ghost small-btn" id="btnEditPrestation">Modifier</button>
+          <button class="icon-btn close-modal" data-close="prestationDetailModal" aria-label="Fermer">&times;</button>
+        </div>
+      </div>
+      <div id="prestationDetailBody" class="detail-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: ENVELOPE -->
+  <div class="modal-overlay" id="envelopeModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="envelopeModalTitle">Enveloppe mensuelle</h2>
+        <button class="icon-btn close-modal" data-close="envelopeModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="envelopeForm" class="form">
+        <input type="hidden" id="envelopeId">
+        <label class="field">
+          <span>Catégorie</span>
+          <select class="input" id="envelopeCategory" required></select>
+        </label>
+        <label class="field">
+          <span>Budget mensuel (€)</span>
+          <input type="text" inputmode="decimal" class="input" id="envelopeAmount" placeholder="0,00" required>
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeleteEnvelope" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="envelopeModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+  <!-- MODAL: SETTINGS -->
+  <div class="modal-overlay" id="settingsModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2>Réglages</h2>
+        <button class="icon-btn close-modal" data-close="settingsModal" aria-label="Fermer">&times;</button>
+      </div>
+      <div class="form">
+        <div class="settings-section">
+          <h3>Budget mensuel par défaut</h3>
+          <p class="muted small">Ce montant s'applique à tous les mois, sauf si vous définissez un budget spécifique pour un mois (dans l'onglet Budget). Utile quand vos ressources évoluent.</p>
+          <label class="field">
+            <span>Budget mensuel par défaut (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="settingDefaultMonthlyBudget" placeholder="ex. 1200">
+          </label>
+        </div>
+        <div class="settings-section">
+          <h3>Seuils d'alerte (prestations)</h3>
+          <p class="muted small">Alerte quand les dépenses d'une prestation atteignent ce pourcentage de l'acompte.</p>
+          <div class="thresholds">
+            <span class="threshold-pill warn">70 % vigilance</span>
+            <span class="threshold-pill danger">90 % danger</span>
+            <span class="threshold-pill over">100 % dépassé</span>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>Données</h3>
+          <div class="settings-actions">
+            <button class="btn ghost" id="btnExportJson">Exporter la sauvegarde (JSON)</button>
+            <label class="btn ghost file-label">
+              Importer une sauvegarde
+              <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
+            </label>
+            <button class="btn ghost" id="btnExportCsvSettings">Exporter les dépenses (CSV)</button>
+            <button class="btn danger ghost" id="btnResetData">Réinitialiser les données de démo</button>
+          </div>
+          <p class="muted small" id="storageInfo"></p>
+        </div>
+        <div class="settings-section about">
+          <div class="about-mark">算</div>
+          <div>
+            <div class="about-name">Yusuan <span class="brand-cn">预算</span></div>
+            <p class="muted small">Suivi des dépenses, prestations, acomptes et prix au kg/L. Données stockées localement sur votre appareil. Version web de test (MVP).</p>
+          </div>
+        </div>
+        <div class="form-actions">
+          <div></div>
+          <div class="form-actions-right">
+            <button type="button" class="btn primary" id="btnSaveSettings">Enregistrer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRICE OBSERVATION -->
+  <div class="modal-overlay" id="priceObsModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="priceObsModalTitle">Nouveau relevé de prix</h2>
+        <button class="icon-btn close-modal" data-close="priceObsModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="priceObsForm" class="form">
+        <input type="hidden" id="priceObsId">
+        <div class="panel soft-note" style="margin:0 0 14px 0;">
+          <div class="soft-note-icon">i</div>
+          <div>Un relevé de prix sert à suivre l'évolution du marché (magasin, prospectus). <strong>Il n'impacte pas le budget</strong> tant qu'il n'est pas converti en dépense.</div>
+        </div>
+        <label class="field">
+          <span>Produit</span>
+          <input type="text" class="input" id="priceObsProduct" placeholder="Ex. Tomates, Riz..." list="productDatalist" required>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Prix constaté (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="priceObsAmount" placeholder="0,00" required>
+          </label>
+          <label class="field">
+            <span>Date</span>
+            <input type="date" class="input" id="priceObsDate" required>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Quantité</span>
+            <input type="text" inputmode="decimal" class="input" id="priceObsQty" placeholder="ex. 1" required>
+          </label>
+          <label class="field">
+            <span>Unité</span>
+            <select class="input" id="priceObsUnit" required>
+              <option value="">—</option>
+              <option value="g">g</option>
+              <option value="kg">kg</option>
+              <option value="ml">ml</option>
+              <option value="cl">cl</option>
+              <option value="L">L</option>
+              <option value="piece">pièce</option>
+            </select>
+          </label>
+        </div>
+        <div class="price-ref-preview" id="priceObsRefPreview">Saisis un prix + une quantité pour calculer le prix de référence.</div>
+        <div class="form-row">
+          <label class="field">
+            <span>Enseigne / lieu</span>
+            <input type="text" class="input" id="priceObsStore" placeholder="Ex. Carrefour, Marché..." list="storeDatalist">
+          </label>
+          <label class="field">
+            <span>Note</span>
+            <input type="text" class="input" id="priceObsNote" placeholder="Promo, prospectus, qualité...">
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeletePriceObs" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="priceObsModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: SHOPPING LIST -->
+  <div class="modal-overlay" id="shoppingListModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="shoppingListModalTitle">Nouvelle liste de courses</h2>
+        <button class="icon-btn close-modal" data-close="shoppingListModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="shoppingListForm" class="form">
+        <input type="hidden" id="shoppingListId">
+        <label class="field">
+          <span>Nom de la liste</span>
+          <input type="text" class="input" id="shoppingListName" placeholder="Ex. Courses semaine, Buffet 30 pers." required>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Domaine</span>
+            <select class="input" id="shoppingListDomain">
+              <option value="PERSO">Perso</option>
+              <option value="PRO">Pro</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Mois (budget perso)</span>
+            <input type="month" class="input" id="shoppingListMonth">
+          </label>
+        </div>
+        <label class="field">
+          <span>Rattacher à une prestation (optionnel)</span>
+          <select class="input" id="shoppingListPrestation">
+            <option value="">— Aucune —</option>
+          </select>
+          <span class="field-hint">Utile pour les courses d'un buffet/prestation : le reste d'acompte sera affiché.</span>
+        </label>
+        <label class="field">
+          <span>Note</span>
+          <input type="text" class="input" id="shoppingListNote" placeholder="Enseigne prévue, contraintes…">
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeleteListModal" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="shoppingListModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: RECURRING / CREDIT -->
+  <div class="modal-overlay" id="recurringModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2 id="recurringModalTitle">Abonnement / Crédit</h2>
+        <button class="icon-btn close-modal" data-close="recurringModal" aria-label="Fermer">&times;</button>
+      </div>
+      <form id="recurringForm" class="form">
+        <input type="hidden" id="recurringId">
+        <div class="form-row">
+          <label class="field">
+            <span>Type</span>
+            <select class="input" id="recurringType">
+              <option value="abonnement">Abonnement</option>
+              <option value="credit">Crédit</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Montant mensuel (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="recurringAmount" placeholder="0,00" required>
+          </label>
+        </div>
+        <label class="field">
+          <span>Libellé</span>
+          <input type="text" class="input" id="recurringLabel" placeholder="Ex. Netflix, Crédit auto…" required>
+        </label>
+        <div class="form-row">
+          <label class="field">
+            <span>Catégorie</span>
+            <select class="input" id="recurringCategory"></select>
+          </label>
+          <label class="field">
+            <span>Domaine</span>
+            <select class="input" id="recurringDomain">
+              <option value="PERSO">Perso</option>
+              <option value="PRO">Pro</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Date de début</span>
+            <input type="date" class="input" id="recurringStart">
+          </label>
+          <label class="field">
+            <span>Jour du prélèvement (1-31)</span>
+            <input type="number" min="1" max="31" class="input" id="recurringDay" value="1">
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Date de fin (optionnel)</span>
+            <input type="date" class="input" id="recurringEnd">
+            <span class="field-hint">Laisser vide pour un abonnement sans fin. Pour un crédit, indiquez la fin de remboursement.</span>
+          </label>
+          <label class="field">
+            <span>Niveau de nécessité</span>
+            <select class="input" id="recurringNecessity">
+              <option value="indispensable">Indispensable</option>
+              <option value="besoin">Besoin</option>
+              <option value="dispensable">Dispensable</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Note</span>
+          <input type="text" class="input" id="recurringNote" placeholder="Ex. 24 mois, taux, référence…">
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn danger ghost" id="btnDeleteRecurring" style="display:none">Supprimer</button>
+          <div class="form-actions-right">
+            <button type="button" class="btn ghost" data-close="recurringModal">Annuler</button>
+            <button type="submit" class="btn primary">Enregistrer</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
