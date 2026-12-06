@@ -934,3 +934,8 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 .more-title { font-size: 15px; font-weight: 700; color: var(--ink); }
 .more-desc { font-size: 12px; color: var(--ink-muted); margin-top: 3px; }
 .more-chevron { font-size: 22px; color: #c2b8b1; line-height: 1; padding-left: 8px; }
+
+
+/* FX / multi-currency */
+.expense-amount-original { font-size: 11px; font-weight: 600; color: #8a6a5d; margin-top: 3px; white-space: nowrap; text-align: right; }
+.fx-hint { color: #7a5a4a; background: #fbf6f3; border: 1px dashed #ecdeda; border-radius: 10px; padding: 8px 10px; }

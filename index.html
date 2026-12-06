@@ -642,11 +642,11 @@
         <h2 id="expenseModalTitle">Nouvelle dépense</h2>
         <button class="icon-btn close-modal" data-close="expenseModal" aria-label="Fermer">&times;</button>
       </div>
-      <form id="expenseForm" class="form">
+            <form id="expenseForm" class="form">
         <input type="hidden" id="expenseId">
         <div class="form-row">
           <label class="field">
-            <span>Montant (€)</span>
+            <span id="expenseAmountLabel">Montant (€)</span>
             <input type="text" inputmode="decimal" class="input input-amount" id="expenseAmount" placeholder="0,00" required autocomplete="off">
             <span class="field-hint">Astuce : calculatrice intégrée, ex. <code>3*2,50+1,20</code></span>
           </label>
@@ -655,6 +655,41 @@
             <input type="date" class="input" id="expenseDate" required>
           </label>
         </div>
+        <div class="form-row">
+          <label class="field">
+            <span>Devise</span>
+            <select class="input" id="expenseCurrency">
+              <option value="EUR">EUR (€)</option>
+              <option value="USD">USD ($)</option>
+              <option value="GBP">GBP (£)</option>
+              <option value="CHF">CHF</option>
+              <option value="JPY">JPY (¥)</option>
+              <option value="CNY">CNY (¥)</option>
+              <option value="MAD">MAD</option>
+              <option value="XOF">XOF (CFA)</option>
+              <option value="CAD">CAD</option>
+              <option value="AED">AED</option>
+              <option value="OTHER">Autre…</option>
+            </select>
+          </label>
+          <label class="field" id="expenseCurrencyOtherWrap" style="display:none">
+            <span>Code devise</span>
+            <input type="text" class="input" id="expenseCurrencyOther" placeholder="ex. THB" maxlength="6" autocomplete="off">
+          </label>
+        </div>
+        <div class="form-row fx-row" id="fxRow" style="display:none">
+          <label class="field">
+            <span>Équivalent en EUR (€)</span>
+            <input type="text" inputmode="decimal" class="input" id="expenseAmountEur" placeholder="0,00" autocomplete="off">
+            <span class="field-hint">Montant compté dans le budget (en euros).</span>
+          </label>
+          <label class="field">
+            <span id="expenseFxRateLabel">Taux (1 € = … devise)</span>
+            <input type="text" inputmode="decimal" class="input" id="expenseFxRate" placeholder="ex. 155,20" autocomplete="off">
+            <span class="field-hint">Optionnel : saisis le taux pour calculer l'EUR automatiquement (hors ligne).</span>
+          </label>
+        </div>
+        <p class="muted small fx-hint" id="fxHint" style="display:none;margin:-2px 0 10px"></p>
         <label class="field">
           <span>Libellé</span>
           <input type="text" class="input" id="expenseLabel" placeholder="Ex. Blanc de poulet, plein SP95…" required>

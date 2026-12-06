@@ -70,6 +70,37 @@
     return n;
   }
 
+  function formatAmountInput(cents) {
+    const n = (Number(cents) || 0) / 100;
+    return n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+
+  function updatePriceRefPreview() {
+    const cur = typeof getSelectedExpenseCurrency === 'function' ? getSelectedExpenseCurrency() : 'EUR';
+    let cents = parseAmountToCents($('expenseAmount').value);
+    if (cur !== 'EUR') {
+      const eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
+      const rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
+      const originalMinor = parseAmountToMinor($('expenseAmount').value, cur);
+      if (eurCents != null && eurCents > 0) cents = eurCents;
+      else if (originalMinor != null && originalMinor > 0 && rate && rate > 0) cents = Math.round((minorToMajor(originalMinor, cur) / rate) * 100);
+      else cents = null;
+    }
+    const qty = parseQty($('expenseQty').value);
+    const unit = $('expenseUnit').value;
+    const el = $('priceRefPreview');
+    if (!el) return;
+    if (!cents || !qty || !unit) {
+      el.innerHTML = cur !== 'EUR'
+        ? "Saisis l'équivalent EUR + une quantité pour calculer le prix de référence."
+        : 'Saisis un montant + une quantité pour calculer le prix de référence.';
+      return;
+    }
+    const ref = computeRefPrice(cents, qty, unit);
+    if (!ref) { el.innerHTML = 'Quantité ou unité invalide.'; return; }
+    el.innerHTML = `Prix de référence : <strong>${escapeHTML(formatRefPrice(ref))}</strong> <span class="muted">(pour ${escapeHTML(String(qty).replace('.', ','))} ${escapeHTML(unit)} · ${escapeHTML(formatEUR(cents))})</span>`;
+  }
   function formatEUR(cents, opts = {}) {
     const n = (Number(cents) || 0) / 100;
     return n.toLocaleString('fr-FR', {
@@ -297,7 +328,71 @@
     };
   }
 
-  function enrichExpense(e) {
+  const CURRENCIES = {
+    EUR: { code:'EUR', label:'Euro (€)', symbol:'€', decimals:2, locale:'fr-FR' },
+    USD: { code:'USD', label:'Dollar US ($)', symbol:'$', decimals:2, locale:'en-US' },
+    GBP: { code:'GBP', label:'Livre (£)', symbol:'£', decimals:2, locale:'en-GB' },
+    CHF: { code:'CHF', label:'Franc suisse (CHF)', symbol:'CHF', decimals:2, locale:'fr-CH' },
+    JPY: { code:'JPY', label:'Yen (¥)', symbol:'¥', decimals:0, locale:'ja-JP' },
+    CNY: { code:'CNY', label:'Yuan (¥)', symbol:'¥', decimals:2, locale:'zh-CN' },
+    MAD: { code:'MAD', label:'Dirham (MAD)', symbol:'MAD', decimals:2, locale:'fr-MA' },
+    XOF: { code:'XOF', label:'Franc CFA (XOF)', symbol:'XOF', decimals:0, locale:'fr-FR' },
+    CAD: { code:'CAD', label:'Dollar canadien (CA$)', symbol:'CA$', decimals:2, locale:'en-CA' },
+    AED: { code:'AED', label:'Dirham EAU (AED)', symbol:'AED', decimals:2, locale:'fr-FR' }
+  };
+
+  function getCurrency(code) { return CURRENCIES[String(code || 'EUR').toUpperCase()] || CURRENCIES.EUR; }
+  function currencyDecimals(code) { return getCurrency(code).decimals; }
+  function normalizeCurrency(code) { code = String(code || 'EUR').trim().toUpperCase(); return CURRENCIES[code] ? code : code || 'EUR'; }
+
+  function parseAmountToMinor(input, currency) {
+    if (input === null || input === undefined) return null;
+    let s = String(input).trim();
+    if (!s) return null;
+    if (!/^[0-9\s+\-*/().,]+$/.test(s)) return null;
+    s = s.replace(/,/g, '.').replace(/\s+/g, '');
+    if (!s) return null;
+    try {
+      // eslint-disable-next-line no-new-func
+      const val = Function('"use strict"; return (' + s + ')')();
+      if (typeof val !== 'number' || !isFinite(val)) return null;
+      const decimals = currencyDecimals(currency || 'EUR');
+      const factor = Math.pow(10, decimals);
+      return Math.round(val * factor);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function minorToMajor(minor, currency) {
+    const decimals = currencyDecimals(currency || 'EUR');
+    return (Number(minor) || 0) / Math.pow(10, decimals);
+  }
+
+  function formatMoneyMinor(minor, currency, opts = {}) {
+    const code = normalizeCurrency(currency || 'EUR');
+    const dec = currencyDecimals(code);
+    const n = minorToMajor(minor, code);
+    try {
+      return n.toLocaleString('fr-FR', {
+        style: 'currency',
+        currency: CURRENCIES[code] ? code : 'EUR',
+        minimumFractionDigits: opts.compact ? (Number.isInteger(n) ? 0 : dec) : dec,
+        maximumFractionDigits: dec
+      });
+    } catch (e) {
+      return formatNumberFR(n, dec) + ' ' + code;
+    }
+  }
+
+    function formatFxRate(rate, currency) {
+    const code = normalizeCurrency(currency);
+    const n = Number(rate);
+    if (!n || !isFinite(n) || n <= 0) return '';
+    return '1 € = ' + formatNumberFR(n, 4) + ' ' + code;
+  }
+
+function enrichExpense(e) {
     const ref = computeRefPrice(e.amountCents, parseQty(e.qty), e.unit);
     e.refPrice = ref ? ref.perBase : null;
     e.refUnit = ref ? ref.baseUnit : null;
@@ -315,6 +410,26 @@
     e.recurringType = e.recurringType || ''; // 'abonnement' | 'credit'
     e.periodStart = e.periodStart || '';
     e.periodEnd = e.periodEnd || '';
+    // currency (offline-friendly): budget uses amountCents (EUR). original currency is optional.
+    e.currency = normalizeCurrency(e.currency || 'EUR');
+    if (e.currency === 'EUR') {
+      e.originalAmountCents = Number(e.amountCents) || 0;
+      e.fxRate = 1;
+    } else {
+      const dec = currencyDecimals(e.currency);
+      if (e.originalAmountCents == null || e.originalAmountCents === '') {
+        // migration fallback: keep original unknown but coherent
+        e.originalAmountCents = null;
+      } else {
+        e.originalAmountCents = Math.round(Number(e.originalAmountCents) || 0);
+      }
+      e.fxRate = (e.fxRate != null && e.fxRate !== '' && isFinite(Number(e.fxRate)) && Number(e.fxRate) > 0) ? Number(e.fxRate) : null;
+      // if original amount known but EUR missing, try to compute
+      if ((!e.amountCents || e.amountCents <= 0) && e.originalAmountCents != null && e.fxRate) {
+        const originalMajor = e.originalAmountCents / Math.pow(10, dec);
+        e.amountCents = Math.round((originalMajor / e.fxRate) * 100);
+      }
+    }
     return e;
   }
 
@@ -670,6 +785,9 @@
     if (p) metaParts.push('<span class="dot"></span><span>Prestation: ' + escapeHTML(p.name) + '</span>');
     else metaParts.push('<span class="dot"></span><span>' + (e.domain === 'PRO' ? 'Pro' : 'Perso') + '</span>');
     if (e.store) metaParts.push('<span class="dot"></span><span>' + escapeHTML(e.store) + '</span>');
+    if (e.currency && e.currency !== 'EUR' && e.originalAmountCents != null) {
+      metaParts.push('<span class="dot"></span><span>' + escapeHTML(formatMoneyMinor(e.originalAmountCents, e.currency)) + (e.fxRate ? ' · ' + escapeHTML(formatFxRate(e.fxRate, e.currency)) : '') + '</span>');
+    }
     const n = NECESSITY[e.necessity] || NECESSITY.besoin;
     const ref = (e.refPrice && e.refUnit) ? `<div class="expense-meta" style="margin-top:4px"><span style="color:#8a5a4a">${escapeHTML(formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2))} €/${escapeHTML(e.refUnit)}</span>${e.qty ? '<span class="dot"></span><span>' + escapeHTML(String(e.qty)) + ' ' + escapeHTML(e.unit || '') + '</span>' : ''}</div>` : '';
     return `
@@ -684,7 +802,7 @@
           ${ref}
         </div>
         <div class="expense-right">
-          <div class="expense-amount">-${formatEUR(e.amountCents)}</div>
+          <div class="expense-amount">-${formatEUR(e.amountCents)}${(e.currency && e.currency !== 'EUR' && e.originalAmountCents != null) ? `<div class="expense-amount-original">${escapeHTML(formatMoneyMinor(e.originalAmountCents, e.currency))}</div>` : ''}</div>
           <div class="necessity-tag ${n.class}"><span class="n-dot"></span>${n.label}</div>
         </div>
       </div>`;
@@ -1463,85 +1581,114 @@
   }
   function closeAllModals() { qsa('.modal-overlay.open').forEach(m => m.classList.remove('open')); document.body.style.overflow = ''; }
 
-  // ---------- EXPENSE MODAL ----------
-  function openExpenseModal(expenseId = null) {
-    renderCategorySelects();
-    renderPrestationSelects();
-    renderDatalists();
-    const form = $('expenseForm');
-    form.reset();
-    $('expenseId').value = '';
-    $('expenseModalTitle').textContent = 'Nouvelle dépense';
-    $('btnDeleteExpense').style.display = 'none';
-    $('expenseDate').value = todayISO();
-    $('expenseDomain').value = 'PERSO';
-    $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
-    $('priceDetails').open = false;
-    resetOcrUi();
-
-    // sensible default category
-    if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
-    setNecessityValue('besoin');
-
-    if (expenseId) {
-      const e = state.expenses.find(x => x.id === expenseId);
-      if (!e) return;
-      $('expenseModalTitle').textContent = 'Modifier la dépense';
-      $('btnDeleteExpense').style.display = '';
-      $('expenseId').value = e.id;
-      $('expenseAmount').value = formatAmountInput(e.amountCents);
-      $('expenseDate').value = e.date || todayISO();
-      $('expenseLabel').value = e.label || '';
-      $('expenseCategory').value = e.categoryId;
-      $('expenseDomain').value = e.domain || 'PERSO';
-      setNecessityValue(e.necessity || 'besoin');
-      $('expensePrestation').value = e.prestationId || '';
-      $('expenseQty').value = e.qty != null ? String(e.qty).replace('.', ',') : '';
-      $('expenseUnit').value = e.unit || '';
-      $('expenseProduct').value = e.product || '';
-      $('expenseStore').value = e.store || '';
-      $('expenseNote').value = e.note || '';
-      if (e.qty || e.product || e.store || e.unit) $('priceDetails').open = true;
-      updatePriceRefPreview();
-    }
-
-    openModal('expenseModal');
-    setTimeout(() => $('expenseAmount').focus(), 80);
-  }
-
-  function formatAmountInput(cents) {
-    const n = (Number(cents) || 0) / 100;
-    return n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  }
-
   function setNecessityValue(val) {
-    const r = document.querySelector(`input[name="necessity"][value="${val}"]`);
-    if (r) r.checked = true;
+    const el = document.querySelector(`input[name="necessity"][value="${val}"]`);
+    if (el) el.checked = true;
   }
   function getNecessityValue() {
-    const r = document.querySelector('input[name="necessity"]:checked');
-    return r ? r.value : 'besoin';
+    const el = document.querySelector('input[name="necessity"]:checked');
+    return el ? el.value : 'besoin';
   }
 
-  function updatePriceRefPreview() {
-    const cents = parseAmountToCents($('expenseAmount').value);
-    const qty = parseQty($('expenseQty').value);
-    const unit = $('expenseUnit').value;
-    const el = $('priceRefPreview');
-    if (!cents || !qty || !unit) {
-      el.innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
+  function getSelectedExpenseCurrency() {
+    const sel = $('expenseCurrency');
+    if (!sel) return 'EUR';
+    if (sel.value === 'OTHER') {
+      const code = normalizeCurrency((($('expenseCurrencyOther') && $('expenseCurrencyOther').value) || '').trim().toUpperCase());
+      return code || 'EUR';
+    }
+    return normalizeCurrency(sel.value || 'EUR');
+  }
+
+  function updateFxUi() {
+    const cur = getSelectedExpenseCurrency();
+    const isFx = cur !== 'EUR';
+    const row = $('fxRow'); if (row) row.style.display = isFx ? '' : 'none';
+    const hint = $('fxHint'); if (hint) hint.style.display = isFx ? '' : 'none';
+    const other = $('expenseCurrencyOtherWrap'); if (other) other.style.display = (($('expenseCurrency') && $('expenseCurrency').value === 'OTHER')) ? '' : 'none';
+    const label = $('expenseAmountLabel'); if (label) label.textContent = isFx ? `Montant (${cur})` : 'Montant (€)';
+    const rateLabel = $('expenseFxRateLabel'); if (rateLabel) rateLabel.textContent = isFx ? `Taux (1 € = … ${cur})` : 'Taux (1 € = … devise)';
+    if (!isFx) {
+      if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
+      if ($('expenseFxRate')) $('expenseFxRate').value = '';
+      if (hint) hint.textContent = '';
       return;
     }
-    const ref = computeRefPrice(cents, qty, unit);
-    if (!ref) { el.innerHTML = 'Quantité ou unité invalide.'; return; }
-    el.innerHTML = `Prix de référence : <strong>${escapeHTML(formatRefPrice(ref))}</strong> <span class="muted">(pour ${escapeHTML(String(qty).replace('.', ','))} ${escapeHTML(unit)} à ${escapeHTML(formatEUR(cents))})</span>`;
+    const originalMinor = parseAmountToMinor($('expenseAmount').value, cur);
+    const eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
+    const rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
+    const parts = [];
+    if (originalMinor != null && originalMinor > 0) parts.push(`Payé : ${formatMoneyMinor(originalMinor, cur)}`);
+    if (eurCents != null && eurCents > 0) parts.push(`Budget : ${formatEUR(eurCents)}`);
+    if (rate && rate > 0) parts.push(formatFxRate(rate, cur));
+    if (hint) hint.textContent = parts.length ? parts.join(' · ') + ' (hors ligne, taux manuel).' : "Saisis le montant en devise puis l'équivalent EUR, ou un taux pour le calculer.";
+  }
+
+  function syncFxFromRate() {
+    const cur = getSelectedExpenseCurrency();
+    if (cur === 'EUR') return;
+    const originalMinor = parseAmountToMinor($('expenseAmount').value, cur);
+    const rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
+    if (originalMinor != null && originalMinor > 0 && rate && rate > 0) {
+      const originalMajor = minorToMajor(originalMinor, cur);
+      const eurCents = Math.round((originalMajor / rate) * 100);
+      if (eurCents > 0) $('expenseAmountEur').value = formatAmountInput(eurCents);
+    }
+    updateFxUi();
+    updatePriceRefPreview();
+  }
+
+  function syncFxFromEur() {
+    const cur = getSelectedExpenseCurrency();
+    if (cur === 'EUR') return;
+    const originalMinor = parseAmountToMinor($('expenseAmount').value, cur);
+    const eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
+    if (originalMinor != null && originalMinor > 0 && eurCents != null && eurCents > 0) {
+      const originalMajor = minorToMajor(originalMinor, cur);
+      const eurMajor = eurCents / 100;
+      if (eurMajor > 0) {
+        const rate = originalMajor / eurMajor;
+        $('expenseFxRate').value = String(Number(rate.toFixed(4))).replace('.', ',');
+      }
+    }
+    updateFxUi();
+    updatePriceRefPreview();
   }
 
   function saveExpenseFromForm(e) {
     e.preventDefault();
     const id = $('expenseId').value.trim();
-    const amountCents = parseAmountToCents($('expenseAmount').value);
-    if (amountCents === null || amountCents <= 0) { showToast('Montant invalide. Exemples : 12,50 ou 3*2,40', 'error'); $('expenseAmount').focus(); return; }
+    const currency = getSelectedExpenseCurrency();
+    const rawAmount = $('expenseAmount').value;
+    let amountCents = null;
+    let originalAmountCents = null;
+    let fxRate = 1;
+
+    if (currency === 'EUR') {
+      amountCents = parseAmountToCents(rawAmount);
+      originalAmountCents = amountCents;
+      if (amountCents === null || amountCents <= 0) { showToast('Montant invalide. Exemples : 12,50 ou 3*2,40', 'error'); $('expenseAmount').focus(); return; }
+    } else {
+      originalAmountCents = parseAmountToMinor(rawAmount, currency);
+      if (originalAmountCents === null || originalAmountCents <= 0) { showToast(`Montant invalide en ${currency}.`, 'error'); $('expenseAmount').focus(); return; }
+      const eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
+      const rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
+      if (eurCents != null && eurCents > 0) {
+        amountCents = eurCents;
+        const originalMajor = minorToMajor(originalAmountCents, currency);
+        fxRate = originalMajor / (eurCents / 100);
+      } else if (rate && rate > 0) {
+        const originalMajor = minorToMajor(originalAmountCents, currency);
+        amountCents = Math.round((originalMajor / rate) * 100);
+        fxRate = rate;
+      } else {
+        showToast("Pour une devise étrangère, saisis l'équivalent en EUR ou un taux (mode hors ligne).", 'error');
+        if ($('expenseAmountEur')) $('expenseAmountEur').focus();
+        return;
+      }
+      if (amountCents === null || amountCents <= 0) { showToast("Équivalent EUR invalide.", 'error'); if ($('expenseAmountEur')) $('expenseAmountEur').focus(); return; }
+    }
+
     const label = $('expenseLabel').value.trim();
     if (!label) { showToast('Le libellé est obligatoire.', 'error'); $('expenseLabel').focus(); return; }
     const date = $('expenseDate').value || todayISO();
@@ -1557,27 +1704,26 @@
     const note = $('expenseNote').value.trim();
 
     if ((qtyRaw.trim() !== '' || unit) && (!qty || !unit)) {
-      // allow partial? better be explicit
       if (qtyRaw.trim() !== '' && !qty) { showToast('Quantité invalide.', 'error'); return; }
-      if (qty && !unit) { showToast('Choisis une unité pour la quantité.', 'error'); return; }
+      if (qty && !unit) { showToast("Choisis une unité pour la quantité.", 'error'); return; }
     }
 
     const payload = enrichExpense({
       id: id || uid('exp'),
       date, amountCents, label, categoryId, domain, necessity, prestationId,
-      qty: qty, unit: qty ? unit : '', product, store, note
+      qty: qty, unit: qty ? unit : '', product, store, note,
+      currency, originalAmountCents, fxRate
     });
 
     if (id) {
-      const idx = state.expenses.findIndex(x => x.id === id);
-      if (idx >= 0) state.expenses[idx] = payload;
+      const idx2 = state.expenses.findIndex(x => x.id === id);
+      if (idx2 >= 0) state.expenses[idx2] = payload;
       showToast('Dépense modifiée.', 'success');
     } else {
       state.expenses.push(payload);
       showToast('Dépense enregistrée.', 'success');
     }
 
-    // if expense is linked to a prestation, make domain PRO by default (coherent)
     if (payload.prestationId && payload.domain !== 'PRO') {
       // keep user's choice; do not override
     }
@@ -1590,9 +1736,9 @@
   function deleteExpense() {
     const id = $('expenseId').value.trim();
     if (!id) return;
-    const e = state.expenses.find(x => x.id === id);
-    if (!e) return;
-    if (!confirm(`Supprimer la dépense « ${e.label} » (${formatEUR(e.amountCents)}) ?`)) return;
+    const exp = state.expenses.find(x => x.id === id);
+    if (!exp) return;
+    if (!confirm(`Supprimer la dépense « ${exp.label} » (${formatEUR(exp.amountCents)}) ?`)) return;
     state.expenses = state.expenses.filter(x => x.id !== id);
     saveState();
     closeModal('expenseModal');
@@ -1600,7 +1746,70 @@
     showToast('Dépense supprimée.');
   }
 
-  // ---------- PRESTATION MODAL ----------
+  // ---------- EXPENSE MODAL ----------
+  function openExpenseModal(expenseId = null) {
+    renderCategorySelects();
+    renderPrestationSelects();
+    renderDatalists();
+    const form = $('expenseForm');
+    form.reset();
+    $('expenseId').value = '';
+    $('expenseModalTitle').textContent = 'Nouvelle dépense';
+    $('btnDeleteExpense').style.display = 'none';
+    $('expenseDate').value = todayISO();
+    $('expenseDomain').value = 'PERSO';
+    $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
+    $('priceDetails').open = false;
+    resetOcrUi();
+    if ($('expenseCurrency')) $('expenseCurrency').value = 'EUR';
+    if ($('expenseCurrencyOther')) $('expenseCurrencyOther').value = '';
+    if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
+    if ($('expenseFxRate')) $('expenseFxRate').value = '';
+
+    // sensible default category
+    if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
+    setNecessityValue('besoin');
+
+    if (expenseId) {
+      const e = state.expenses.find(x => x.id === expenseId);
+      if (!e) return;
+      $('expenseModalTitle').textContent = 'Modifier la dépense';
+      $('btnDeleteExpense').style.display = '';
+      $('expenseId').value = e.id;
+      const cur = normalizeCurrency(e.currency || 'EUR');
+      if ($('expenseCurrency')) {
+        const hasOption = Array.from($('expenseCurrency').options).some(o => o.value === cur);
+        $('expenseCurrency').value = hasOption ? cur : 'OTHER';
+        if (!hasOption && $('expenseCurrencyOther')) $('expenseCurrencyOther').value = cur;
+      }
+      if (cur !== 'EUR' && e.originalAmountCents != null) {
+        $('expenseAmount').value = String(minorToMajor(e.originalAmountCents, cur)).replace('.', ',');
+        if ($('expenseAmountEur')) $('expenseAmountEur').value = formatAmountInput(e.amountCents);
+        if ($('expenseFxRate')) $('expenseFxRate').value = e.fxRate ? String(Number(Number(e.fxRate).toFixed(4))).replace('.', ',') : '';
+      } else {
+        $('expenseAmount').value = formatAmountInput(e.amountCents);
+        if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
+        if ($('expenseFxRate')) $('expenseFxRate').value = '';
+      }
+      $('expenseDate').value = e.date || todayISO();
+      $('expenseLabel').value = e.label || '';
+      $('expenseCategory').value = e.categoryId;
+      $('expenseDomain').value = e.domain || 'PERSO';
+      setNecessityValue(e.necessity || 'besoin');
+      $('expensePrestation').value = e.prestationId || '';
+      $('expenseQty').value = e.qty != null ? String(e.qty).replace('.', ',') : '';
+      $('expenseUnit').value = e.unit || '';
+      $('expenseProduct').value = e.product || '';
+      $('expenseStore').value = e.store || '';
+      $('expenseNote').value = e.note || '';
+      if (e.qty || e.product || e.store) $('priceDetails').open = true;
+    }
+    updateFxUi();
+    updatePriceRefPreview();
+    openModal('expenseModal');
+    setTimeout(() => $('expenseAmount').focus(), 80);
+  }
+
   function openPrestationModal(prestationId = null) {
     const form = $('prestationForm');
     form.reset();
@@ -2140,20 +2349,25 @@
     reader.readAsText(file);
   }
 
-  async function exportCSV() {
+    async function exportCSV() {
     const rows = [
-      ['Date', 'Libellé', 'Montant_EUR', 'Catégorie', 'Nécessité', 'Domaine', 'Prestation', 'Quantité', 'Unité', 'Prix_référence', 'Unité_référence', 'Produit', 'Enseigne', 'Note']
+      ['Date', 'Libellé', 'Montant_EUR', 'Devise_origine', 'Montant_origine', 'Taux_1EUR_vers_devise', 'Catégorie', 'Nécessité', 'Domaine', 'Prestation', 'Quantité', 'Unité', 'Prix_référence', 'Unité_référence', 'Produit', 'Enseigne', 'Note']
     ];
     const items = realExpenses().slice().sort((a,b) => (a.date||'').localeCompare(b.date||''));
     for (const e of items) {
       const cat = getCategory(e.categoryId);
       const p = e.prestationId ? getPrestation(e.prestationId) : null;
+      const cur = normalizeCurrency(e.currency || 'EUR');
+      const orig = (cur !== 'EUR' && e.originalAmountCents != null) ? minorToMajor(e.originalAmountCents, cur) : ((e.amountCents || 0) / 100);
       rows.push([
         e.date || '',
         e.label || '',
         ((e.amountCents || 0) / 100).toFixed(2).replace('.', ','),
+        cur,
+        Number(orig).toFixed(currencyDecimals(cur)).replace('.', ','),
+        (cur !== 'EUR' && e.fxRate) ? String(Number(Number(e.fxRate).toFixed(6))).replace('.', ',') : '',
         cat.name,
-        NECESSITY[e.necessity]?.label || e.necessity,
+        (NECESSITY[e.necessity] && NECESSITY[e.necessity].label) || e.necessity || '',
         e.domain,
         p ? p.name : '',
         e.qty != null ? String(e.qty).replace('.', ',') : '',
@@ -2622,9 +2836,17 @@
     $('expenseForm').addEventListener('submit', saveExpenseFromForm);
     $('btnDeleteExpense').addEventListener('click', deleteExpense);
     $('expenseCategory').addEventListener('change', onCategoryChange);
-    $('expenseAmount').addEventListener('input', updatePriceRefPreview);
+    $('expenseAmount').addEventListener('input', () => { updatePriceRefPreview(); if (getSelectedExpenseCurrency() !== 'EUR') updateFxUi(); });
     $('expenseQty').addEventListener('input', updatePriceRefPreview);
     $('expenseUnit').addEventListener('change', updatePriceRefPreview);
+    const curSel = $('expenseCurrency');
+    if (curSel) curSel.addEventListener('change', () => { updateFxUi(); updatePriceRefPreview(); });
+    const curOther = $('expenseCurrencyOther');
+    if (curOther) curOther.addEventListener('input', () => { updateFxUi(); });
+    const fxEur = $('expenseAmountEur');
+    if (fxEur) fxEur.addEventListener('input', syncFxFromEur);
+    const fxRateEl = $('expenseFxRate');
+    if (fxRateEl) fxRateEl.addEventListener('input', syncFxFromRate);
     const btnScan = btnScanTicket;
     if (btnScan) btnScan.addEventListener('click', scanTicketFromFile);
     const ocrInput = ocrTicketInput;
