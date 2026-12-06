@@ -952,3 +952,8 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 .fx-history-title { font-weight:700; color:#3a241d; }
 .check-inline { display:flex; gap:8px; align-items:flex-start; font-size:13px; color:#5a3b31; }
 .check-inline input { margin-top:2px; }
+
+.fx-balances-home .fx-balance-item { background: linear-gradient(180deg,#fffaf8,#f8f1ee); border-color:#ead9d2; }
+.fx-balances-home .fx-balance-val { font-size:22px; }
+.fx-balance-item.is-neg { border-color:#efcaca; background:#fff7f7; }
+.fx-balance-item.is-neg .fx-balance-val { color:#b42318; }

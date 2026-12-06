@@ -228,6 +228,9 @@
     if (typeof s.settings.defaultMonthlyBudgetCents !== 'number') s.settings.defaultMonthlyBudgetCents = 0;
     if (typeof s.settings.aiApiKey !== 'string') s.settings.aiApiKey = '';
     if (typeof s.settings.aiModel !== 'string') s.settings.aiModel = 'gemini-2.5-flash';
+    if (typeof s.settings.travelMode !== 'boolean') s.settings.travelMode = false;
+    if (typeof s.settings.travelCurrency !== 'string') s.settings.travelCurrency = 'EUR';
+    s.settings.travelCurrency = normalizeCurrency(s.settings.travelCurrency || 'EUR');
     s.expenses = s.expenses.map(e => isPriceObservation(e) ? enrichPriceObservation(e) : enrichExpense(e));
     s.recurring = s.recurring.map(r => migrateRecurring(r)).filter(Boolean);
     s.fxExchanges = s.fxExchanges.map(x => migrateFxExchange(x)).filter(Boolean);
@@ -686,6 +689,38 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (mlb) mlb.textContent = monthLabelFR(currentMonth);
   }
 
+  function renderHomeFx() {
+    const panel = $('homeFxPanel');
+    const el = $('homeFxBalances');
+    const hint = $('homeFxHint');
+    if (!el) return;
+    const balances = fxWalletBalances();
+    const entries = Object.entries(balances).sort((a,b)=>a[0].localeCompare(b[0]));
+    const show = (state.settings && state.settings.travelMode) || entries.length > 0;
+    if (panel) panel.style.display = show ? '' : 'none';
+    if (!show) return;
+    if (!entries.length) {
+      el.innerHTML = '<div class="muted small">Aucun solde devise. Ajoute un change dans “Devises & changes”.</div>';
+    } else {
+      el.innerHTML = entries.map(([cur, minor]) => `
+        <div class="fx-balance-item ${minor < 0 ? 'is-neg' : ''}">
+          <div class="fx-balance-cur">${escapeHTML(cur)}</div>
+          <div class="fx-balance-val">${escapeHTML(formatMoneyMinor(minor, cur))}</div>
+          <div class="fx-balance-sub muted small">${minor < 0 ? 'Négatif (à vérifier)' : 'Cash estimé restant'}</div>
+        </div>`).join('');
+    }
+    if (hint) {
+      if (state.settings && state.settings.travelMode) {
+        const tc = normalizeCurrency(state.settings.travelCurrency || 'EUR');
+        hint.textContent = tc !== 'EUR'
+          ? `Mode voyage actif : devise par défaut ${tc}. Le taux EUR est proposé automatiquement.`
+          : 'Mode voyage actif. Choisis une devise par défaut dans Réglages.';
+      } else {
+        hint.textContent = 'Astuce : active le mode voyage dans Réglages pour pré-sélectionner ta devise.';
+      }
+    }
+  }
+
   function renderHome() {
     const t = monthTotals(currentMonth);
     const b = budgetForMonth(currentMonth);
@@ -721,6 +756,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
     renderDonut(t);
     renderAlerts();
+    renderHomeFx();
     renderRecentExpenses(t);
   }
 
@@ -1720,6 +1756,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (rate && rate > 0) parts.push(formatFxRate(rate, cur));
     if (suggestion) parts.push(`taux auto (${suggestion.source})`);
     if ($('expenseEurPending') && $('expenseEurPending').checked) parts.push('EUR à confirmer');
+    const balances = fxWalletBalances();
+    if (balances[cur] != null && balances[cur] !== 0) parts.push(`Solde cash ${cur} : ${formatMoneyMinor(balances[cur], cur)}`);
     if (hint) {
       if (parts.length) hint.textContent = parts.join(' · ') + ' (hors ligne). Tu peux corriger le taux/EUR si besoin.';
       else hint.textContent = "Saisis le montant en devise. Si tu as déjà enregistré un change, le taux sera proposé automatiquement.";
@@ -1892,6 +1930,17 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     // sensible default category
     if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
     setNecessityValue('besoin');
+
+    // travel mode default currency for new expenses
+    if (!expenseId && state.settings && state.settings.travelMode) {
+      const tc = normalizeCurrency(state.settings.travelCurrency || 'EUR');
+      if (tc && tc !== 'EUR' && $('expenseCurrency')) {
+        const hasOption = Array.from($('expenseCurrency').options).some(o => o.value === tc);
+        $('expenseCurrency').value = hasOption ? tc : 'OTHER';
+        if (!hasOption && $('expenseCurrencyOther')) $('expenseCurrencyOther').value = tc;
+        if ($('expensePaymentMethod')) $('expensePaymentMethod').value = 'cash';
+      }
+    }
 
     if (expenseId) {
       const e = state.expenses.find(x => x.id === expenseId);
@@ -2396,10 +2445,15 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   // ---------- SETTINGS / EXPORT / IMPORT ----------
   function openSettings() {
     const def = Number(state.settings.defaultMonthlyBudgetCents) || 0;
-    settingDefaultMonthlyBudget.value = def > 0 ? formatAmountInput(def) : '';
-    const keyEl = settingAiApiKey;
+    const defInput = $('settingDefaultMonthlyBudget');
+    if (defInput) defInput.value = def > 0 ? formatAmountInput(def) : '';
+    const travelMode = $('settingTravelMode');
+    if (travelMode) travelMode.checked = !!state.settings.travelMode;
+    const travelCurrency = $('settingTravelCurrency');
+    if (travelCurrency) travelCurrency.value = normalizeCurrency(state.settings.travelCurrency || 'EUR');
+    const keyEl = $('settingAiApiKey');
     if (keyEl) keyEl.value = state.settings.aiApiKey || '';
-    const modelEl = settingAiModel;
+    const modelEl = $('settingAiModel');
     if (modelEl) modelEl.value = state.settings.aiModel || 'gemini-2.5-flash';
     updateAiSettingsStatus();
     updateStorageInfo();
@@ -2407,13 +2461,18 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   }
 
   function saveSettings() {
-    const cents = parseAmountToCents(settingDefaultMonthlyBudget.value);
+    const defInput = $('settingDefaultMonthlyBudget');
+    const cents = parseAmountToCents(defInput ? defInput.value : '');
     state.settings.defaultMonthlyBudgetCents = cents && cents > 0 ? cents : 0;
     // keep legacy field in sync for safety
     state.settings.monthlyBudgetCents = state.settings.defaultMonthlyBudgetCents;
-    const keyEl = settingAiApiKey;
+    const travelMode = $('settingTravelMode');
+    if (travelMode) state.settings.travelMode = !!travelMode.checked;
+    const travelCurrency = $('settingTravelCurrency');
+    if (travelCurrency) state.settings.travelCurrency = normalizeCurrency(travelCurrency.value || 'EUR');
+    const keyEl = $('settingAiApiKey');
     if (keyEl) state.settings.aiApiKey = keyEl.value.trim();
-    const modelEl = settingAiModel;
+    const modelEl = $('settingAiModel');
     if (modelEl) state.settings.aiModel = modelEl.value.trim() || 'gemini-2.5-flash';
     saveState();
     closeModal('settingsModal');
@@ -2968,6 +3027,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (moreExportCsv) moreExportCsv.addEventListener('click', exportCSV);
     const moreFx = $('moreFx');
     if (moreFx) moreFx.addEventListener('click', openFxModal);
+    const btnOpenFxFromHome = $('btnOpenFxFromHome');
+    if (btnOpenFxFromHome) btnOpenFxFromHome.addEventListener('click', openFxModal);
 
     // month picker
     $('prevMonth').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, -1); render(); });

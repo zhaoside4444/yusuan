@@ -109,7 +109,16 @@
           </div>
         </div>
 
-        <div class="panel">
+        
+        <div class="panel" id="homeFxPanel">
+          <div class="panel-head">
+            <h2>Portefeuilles devises</h2>
+            <button class="link-btn" id="btnOpenFxFromHome" type="button">Gérer</button>
+          </div>
+          <div id="homeFxBalances" class="fx-balances fx-balances-home"></div>
+          <p class="muted small" id="homeFxHint" style="margin-top:8px;"></p>
+        </div>
+<div class="panel">
           <div class="panel-head">
             <h2>Dernières dépenses</h2>
             <button class="link-btn" data-nav="depenses">Voir tout</button>
@@ -960,7 +969,33 @@
             <span class="threshold-pill over">100 % dépassé</span>
           </div>
         </div>
-        <div class="settings-section">
+                <div class="settings-section">
+          <h3>Mode voyage (devises)</h3>
+          <p class="muted small">Pratique en déplacement : la devise choisie sera proposée par défaut pour les nouvelles dépenses. Le taux peut être calculé automatiquement depuis ton dernier change.</p>
+          <label class="check-inline" style="margin:8px 0 10px;">
+            <input type="checkbox" id="settingTravelMode">
+            <span>Activer le mode voyage</span>
+          </label>
+          <label class="field">
+            <span>Devise par défaut en voyage</span>
+            <select class="input" id="settingTravelCurrency">
+              <option value="EUR">EUR (€)</option>
+              <option value="JPY">JPY (¥)</option>
+              <option value="USD">USD ($)</option>
+              <option value="THB">THB (฿)</option>
+              <option value="CNY">CNY (¥)</option>
+              <option value="KRW">KRW (₩)</option>
+              <option value="GBP">GBP (£)</option>
+              <option value="CHF">CHF</option>
+              <option value="MAD">MAD</option>
+              <option value="AED">AED</option>
+              <option value="XOF">XOF (CFA)</option>
+              <option value="CAD">CAD</option>
+            </select>
+          </label>
+        </div>
+
+<div class="settings-section">
           <h3>Scan ticket (IA) — optionnel</h3>
           <p class="muted small">Pour extraire automatiquement les lignes d'un ticket, Yusuan utilise <strong>votre</strong> clé Google AI Studio (Gemini). La clé est stockée uniquement sur cet appareil. Sans clé ou sans connexion, l'application fonctionne normalement : il suffit d'ajouter les dépenses manuellement.</p>
           <label class="field">
