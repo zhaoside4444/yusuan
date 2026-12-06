@@ -1642,6 +1642,47 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     return normalizeCurrency(sel.value || 'EUR');
   }
 
+  function getSuggestedFxRate(currency, opts = {}) {
+    const cur = normalizeCurrency(currency || 'EUR');
+    if (cur === 'EUR') return null;
+    const paymentMethod = opts.paymentMethod || (($('expensePaymentMethod') && $('expensePaymentMethod').value) || '');
+    // 1) latest exchange for this currency (best for cash/travel wallet)
+    const exchanges = (state.fxExchanges || [])
+      .filter(x => normalizeCurrency(x.toCurrency) === cur && Number(x.rate) > 0)
+      .slice()
+      .sort((a,b) => (b.date || '').localeCompare(a.date || '') || String(b.id||'').localeCompare(String(a.id||'')));
+    const ex = exchanges[0];
+    if (ex && Number(ex.rate) > 0) return { rate: Number(ex.rate), source: 'dernier change' };
+
+    // 2) latest expense with known rate in this currency (prefer same payment method)
+    const expenses = realExpenses()
+      .filter(e => normalizeCurrency(e.currency || 'EUR') === cur && Number(e.fxRate) > 0 && Number(e.originalAmountCents) > 0)
+      .slice()
+      .sort((a,b) => (b.date || '').localeCompare(a.date || '') || String(b.id||'').localeCompare(String(a.id||'')));
+    const same = paymentMethod ? expenses.find(e => e.paymentMethod === paymentMethod) : null;
+    const any = expenses[0];
+    const picked = same || any;
+    if (picked && Number(picked.fxRate) > 0) return { rate: Number(picked.fxRate), source: same ? 'dernière dépense (même moyen)' : 'dernière dépense' };
+    return null;
+  }
+
+  function ensureSuggestedFxRate(force = false) {
+    const cur = getSelectedExpenseCurrency();
+    if (cur === 'EUR') return null;
+    const rateInput = $('expenseFxRate');
+    const eurInput = $('expenseAmountEur');
+    if (!rateInput) return null;
+    const currentRate = parseQty(rateInput.value || '');
+    const currentEur = parseAmountToCents((eurInput && eurInput.value) || '');
+    if (!force && ((currentRate && currentRate > 0) || (currentEur && currentEur > 0))) return null;
+    const suggestion = getSuggestedFxRate(cur);
+    if (suggestion && suggestion.rate > 0) {
+      rateInput.value = String(Number(suggestion.rate.toFixed(4))).replace('.', ',');
+      return suggestion;
+    }
+    return null;
+  }
+
   function updateFxUi() {
     const cur = getSelectedExpenseCurrency();
     const isFx = cur !== 'EUR';
@@ -1659,15 +1700,30 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if (hint) hint.textContent = '';
       return;
     }
+
+    const suggestion = ensureSuggestedFxRate(false);
+    let eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
+    let rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
     const originalMinor = parseAmountToMinor($('expenseAmount').value, cur);
-    const eurCents = parseAmountToCents(($('expenseAmountEur') && $('expenseAmountEur').value) || '');
-    const rate = parseQty(($('expenseFxRate') && $('expenseFxRate').value) || '');
+    if (originalMinor != null && originalMinor > 0 && rate && rate > 0 && (!eurCents || eurCents <= 0)) {
+      const originalMajor = minorToMajor(originalMinor, cur);
+      const computed = Math.round((originalMajor / rate) * 100);
+      if (computed > 0 && $('expenseAmountEur')) {
+        $('expenseAmountEur').value = formatAmountInput(computed);
+        eurCents = computed;
+      }
+    }
+
     const parts = [];
     if (originalMinor != null && originalMinor > 0) parts.push(`Payé : ${formatMoneyMinor(originalMinor, cur)}`);
     if (eurCents != null && eurCents > 0) parts.push(`Budget : ${formatEUR(eurCents)}`);
     if (rate && rate > 0) parts.push(formatFxRate(rate, cur));
+    if (suggestion) parts.push(`taux auto (${suggestion.source})`);
     if ($('expenseEurPending') && $('expenseEurPending').checked) parts.push('EUR à confirmer');
-    if (hint) hint.textContent = parts.length ? parts.join(' · ') + ' (hors ligne, taux manuel).' : "Saisis le montant en devise puis l'équivalent EUR, ou un taux pour le calculer.";
+    if (hint) {
+      if (parts.length) hint.textContent = parts.join(' · ') + ' (hors ligne). Tu peux corriger le taux/EUR si besoin.';
+      else hint.textContent = "Saisis le montant en devise. Si tu as déjà enregistré un change, le taux sera proposé automatiquement.";
+    }
   }
 
   function syncFxFromRate() {
@@ -1731,9 +1787,18 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         amountCents = Math.round((originalMajor / rate) * 100);
         fxRate = rate;
       } else {
-        showToast("Pour une devise étrangère, saisis l'équivalent en EUR ou un taux (mode hors ligne).", 'error');
-        if ($('expenseAmountEur')) $('expenseAmountEur').focus();
-        return;
+        const suggestion = getSuggestedFxRate(currency, { paymentMethod });
+        if (suggestion && suggestion.rate > 0) {
+          const originalMajor = minorToMajor(originalAmountCents, currency);
+          amountCents = Math.round((originalMajor / suggestion.rate) * 100);
+          fxRate = suggestion.rate;
+          if ($('expenseFxRate')) $('expenseFxRate').value = String(Number(suggestion.rate.toFixed(4))).replace('.', ',');
+          if ($('expenseAmountEur')) $('expenseAmountEur').value = formatAmountInput(amountCents);
+        } else {
+          showToast("Aucun taux connu pour cette devise. Enregistre d'abord un change, ou saisis un taux/EUR une fois.", 'error');
+          if ($('expenseFxRate')) $('expenseFxRate').focus();
+          return;
+        }
       }
       if ((amountCents === null || amountCents <= 0) && eurPending) {
         amountCents = 0;
@@ -3019,7 +3084,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('expenseQty').addEventListener('input', updatePriceRefPreview);
     $('expenseUnit').addEventListener('change', updatePriceRefPreview);
     const curSel = $('expenseCurrency');
-    if (curSel) curSel.addEventListener('change', () => { updateFxUi(); updatePriceRefPreview(); });
+    if (curSel) curSel.addEventListener('change', () => { ensureSuggestedFxRate(true); updateFxUi(); syncFxFromRate(); updatePriceRefPreview(); });
     const curOther = $('expenseCurrencyOther');
     if (curOther) curOther.addEventListener('input', () => { updateFxUi(); });
     const fxEur = $('expenseAmountEur');
@@ -3027,7 +3092,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const fxRateEl = $('expenseFxRate');
     if (fxRateEl) fxRateEl.addEventListener('input', syncFxFromRate);
     const pm = $('expensePaymentMethod');
-    if (pm) pm.addEventListener('change', updateFxUi);
+    if (pm) pm.addEventListener('change', () => { ensureSuggestedFxRate(true); updateFxUi(); syncFxFromRate(); });
     const pend = $('expenseEurPending');
     if (pend) pend.addEventListener('change', updateFxUi);
     const btnScan = btnScanTicket;
