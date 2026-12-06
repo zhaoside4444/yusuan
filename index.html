@@ -698,6 +698,22 @@
           </select>
         </label>
 
+        <details class="details-block" id="ocrDetails">
+          <summary>Scanner un ticket (IA, optionnel)</summary>
+          <div class="details-body">
+            <p class="muted small">Prends une photo ou importe un ticket. L'extraction utilise ta clé AI Studio (Réglages) et <strong>nécessite une connexion</strong>. Sans connexion ou sans clé, saisis simplement la dépense manuellement.</p>
+            <div class="ocr-actions">
+              <input type="file" id="ocrTicketInput" accept="image/*" capture="environment" class="input">
+              <button type="button" class="btn secondary" id="btnScanTicket">Analyser le ticket</button>
+            </div>
+            <div id="ocrStatus" class="muted small ocr-status" aria-live="polite"></div>
+            <div id="ocrPreviewWrap" class="ocr-preview-wrap" style="display:none">
+              <img id="ocrPreview" class="ocr-preview" alt="Aperçu du ticket">
+            </div>
+            <div id="ocrResult" class="ocr-result" style="display:none"></div>
+          </div>
+        </details>
+
         <details class="details-block" id="priceDetails">
           <summary>Prix au poids / volume (optionnel)</summary>
           <div class="details-body">
@@ -882,6 +898,19 @@
             <span class="threshold-pill danger">90 % danger</span>
             <span class="threshold-pill over">100 % dépassé</span>
           </div>
+        </div>
+        <div class="settings-section">
+          <h3>Scan ticket (IA) — optionnel</h3>
+          <p class="muted small">Pour extraire automatiquement les lignes d'un ticket, Yusuan utilise <strong>votre</strong> clé Google AI Studio (Gemini). La clé est stockée uniquement sur cet appareil. Sans clé ou sans connexion, l'application fonctionne normalement : il suffit d'ajouter les dépenses manuellement.</p>
+          <label class="field">
+            <span>Clé API Google AI Studio</span>
+            <input type="password" class="input" id="settingAiApiKey" placeholder="Coller votre clé (AIza...)" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field">
+            <span>Modèle (optionnel)</span>
+            <input type="text" class="input" id="settingAiModel" placeholder="gemini-2.5-flash" autocomplete="off" spellcheck="false">
+          </label>
+          <p class="muted small" id="aiKeyStatus">Aucune clé enregistrée. Le scan ticket sera désactivé, le reste de l'app fonctionne.</p>
         </div>
         <div class="settings-section">
           <h3>Données</h3>

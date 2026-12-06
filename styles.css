@@ -627,6 +627,24 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 }
 .price-ref-preview strong { color: var(--red); font-size: 16px; }
 
+/* OCR ticket */
+.ocr-actions { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+.ocr-actions .input { flex:1; min-width:180px; }
+.ocr-status { margin-top:10px; min-height:1.2em; white-space:pre-wrap; line-height:1.45; }
+.ocr-status.error { color: #b42318; }
+.ocr-status.success { color: #1f7a45; }
+.ocr-preview-wrap { margin-top:10px; }
+.ocr-preview { width:100%; max-height:220px; object-fit:contain; border-radius:10px; border:1px solid var(--line); background:#faf8f6; }
+.ocr-result { margin-top:10px; padding:12px; border:1px solid var(--line); border-radius:12px; background:#fcfaf8; }
+.ocr-result-head { font-weight:700; margin-bottom:6px; color:var(--ink); }
+.ocr-result-meta { color: var(--ink-muted); font-size:13px; line-height:1.5; }
+.ocr-lines { margin-top:8px; display:flex; flex-direction:column; gap:6px; max-height:220px; overflow:auto; }
+.ocr-line { display:flex; justify-content:space-between; gap:10px; font-size:13px; padding:6px 0; border-bottom:1px dashed #ece7e2; }
+.ocr-line:last-child { border-bottom:none; }
+.ocr-line-name { color: var(--ink); }
+.ocr-line-amt { color: var(--ink-muted); white-space:nowrap; }
+.ocr-apply-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+
 .form-actions {
   display: flex;
   align-items: center;

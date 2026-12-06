@@ -194,6 +194,8 @@
       s.settings.defaultMonthlyBudgetCents = s.settings.monthlyBudgetCents;
     }
     if (typeof s.settings.defaultMonthlyBudgetCents !== 'number') s.settings.defaultMonthlyBudgetCents = 0;
+    if (typeof s.settings.aiApiKey !== 'string') s.settings.aiApiKey = '';
+    if (typeof s.settings.aiModel !== 'string') s.settings.aiModel = 'gemini-2.5-flash';
     s.expenses = s.expenses.map(e => isPriceObservation(e) ? enrichPriceObservation(e) : enrichExpense(e));
     s.recurring = s.recurring.map(r => migrateRecurring(r)).filter(Boolean);
     s.shoppingLists = s.shoppingLists.map(l => migrateShoppingList(l)).filter(Boolean);
@@ -401,6 +403,7 @@
   function expensesForMonth(ym) { return state.expenses.filter(e => isRealExpense(e) && monthKey(e.date) === ym); }
   function expensesForPrestation(prestationId) { return state.expenses.filter(e => isRealExpense(e) && e.prestationId === prestationId); }
 
+  function centsRound(n) { return Math.round(Number(n) || 0); }
   function sumCents(items) { return items.reduce((a, e) => a + (Number(e.amountCents) || 0), 0); }
 
   function monthTotals(ym) {
@@ -1474,6 +1477,7 @@
     $('expenseDomain').value = 'PERSO';
     $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
     $('priceDetails').open = false;
+    resetOcrUi();
 
     // sensible default category
     if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
@@ -2058,20 +2062,38 @@
   // ---------- SETTINGS / EXPORT / IMPORT ----------
   function openSettings() {
     const def = Number(state.settings.defaultMonthlyBudgetCents) || 0;
-    $('settingDefaultMonthlyBudget').value = def > 0 ? formatAmountInput(def) : '';
+    settingDefaultMonthlyBudget.value = def > 0 ? formatAmountInput(def) : '';
+    const keyEl = settingAiApiKey;
+    if (keyEl) keyEl.value = state.settings.aiApiKey || '';
+    const modelEl = settingAiModel;
+    if (modelEl) modelEl.value = state.settings.aiModel || 'gemini-2.5-flash';
+    updateAiSettingsStatus();
     updateStorageInfo();
     openModal('settingsModal');
   }
 
   function saveSettings() {
-    const cents = parseAmountToCents($('settingDefaultMonthlyBudget').value);
+    const cents = parseAmountToCents(settingDefaultMonthlyBudget.value);
     state.settings.defaultMonthlyBudgetCents = cents && cents > 0 ? cents : 0;
     // keep legacy field in sync for safety
     state.settings.monthlyBudgetCents = state.settings.defaultMonthlyBudgetCents;
+    const keyEl = settingAiApiKey;
+    if (keyEl) state.settings.aiApiKey = keyEl.value.trim();
+    const modelEl = settingAiModel;
+    if (modelEl) state.settings.aiModel = modelEl.value.trim() || 'gemini-2.5-flash';
     saveState();
     closeModal('settingsModal');
     render();
     showToast('Réglages enregistrés.', 'success');
+  }
+
+  function updateAiSettingsStatus() {
+    const el = aiKeyStatus;
+    if (!el) return;
+    const hasKey = !!(state.settings && state.settings.aiApiKey);
+    el.textContent = hasKey
+      ? 'Clé enregistrée sur cet appareil. Le scan ticket sera tenté quand une connexion est disponible.'
+      : "Aucune clé enregistrée. Le scan ticket sera désactivé, le reste de l'app fonctionne.";
   }
 
   function updateStorageInfo() {
@@ -2210,6 +2232,271 @@
     showToast('Données de démonstration réinitialisées.', 'success');
   }
 
+  // ---------- OCR TICKET (optional, network required) ----------
+  const ocrState = { result: null, busy: false };
+
+  function setOcrStatus(message, kind) {
+    const el = $('ocrStatus');
+    if (!el) return;
+    el.textContent = message || '';
+    el.className = 'ocr-status' + (kind ? ' ' + kind : '');
+  }
+
+  function clearOcrResult() {
+    ocrState.result = null;
+    const box = $('ocrResult');
+    if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+  }
+
+  function fileToDataUrl(file, maxDim) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error || new Error('Lecture du fichier impossible'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Image invalide'));
+        img.onload = () => {
+          try {
+            let w = img.width || 1;
+            let h = img.height || 1;
+            const scale = Math.min(1, (maxDim || 1600) / Math.max(w, h));
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+            const base64 = dataUrl.split(',')[1] || '';
+            resolve({ base64, mimeType: 'image/jpeg', dataUrl });
+          } catch (err) { reject(err); }
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function friendlyOcrError(err) {
+    const msg = String(err && err.message || err || '').toLowerCase();
+    if (msg.includes('clé api') || msg.includes('api key') || msg.includes('no_api_key')) {
+      return "Aucune clé API configurée. Ajoute ta clé AI Studio dans Réglages, ou saisis la dépense manuellement.";
+    }
+    if (!navigator.onLine || msg.includes('failed to fetch') || msg.includes('networkerror') || msg.includes('load failed')) {
+      return "Connexion indisponible. Le scan ticket a besoin d'Internet ; tu peux saisir la dépense manuellement maintenant et réessayer plus tard.";
+    }
+    if (msg.includes('timeout') || msg.includes('aborted')) {
+      return "Le scan a pris trop de temps (connexion lente ?). Réessaie, ou saisis la dépense manuellement.";
+    }
+    if (msg.includes('401') || msg.includes('403') || msg.includes('permission') || msg.includes('unauth')) {
+      return "Clé API refusée. Vérifie ta clé AI Studio dans Réglages.";
+    }
+    if (msg.includes('429') || msg.includes('quota') || msg.includes('rate')) {
+      return "Quota/limite API atteint. Réessaie plus tard, ou saisis la dépense manuellement.";
+    }
+    return "Impossible d'analyser le ticket. Tu peux saisir la dépense manuellement.";
+  }
+
+  function parseOcrJsonText(text) {
+    let t = String(text || '').trim();
+    if (!t) throw new Error('Réponse vide');
+    t = t.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const first = t.indexOf('{');
+    const last = t.lastIndexOf('}');
+    if (first >= 0 && last > first) t = t.slice(first, last + 1);
+    return JSON.parse(t);
+  }
+
+  function normalizeOcrResult(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const items = Array.isArray(r.items) ? r.items : [];
+    const normItems = items.map(it => {
+      const label = String(it && (it.label || it.name || it.description) || '').trim();
+      const amount = Number(it && (it.amount_eur ?? it.amount ?? it.total ?? it.price));
+      const qty = it && it.qty != null ? Number(it.qty) : null;
+      const unit = String(it && (it.unit || '') || '').trim().toLowerCase();
+      return { label, amount: Number.isFinite(amount) ? amount : null, qty: Number.isFinite(qty) ? qty : null, unit };
+    }).filter(it => it.label || (it.amount != null && it.amount > 0));
+    const total = Number(r.total_eur ?? r.total ?? r.amount_eur);
+    const date = String(r.date || '').trim();
+    const merchant = String(r.merchant || r.store || r.vendor || '').trim();
+    const currency = String(r.currency || 'EUR').trim().toUpperCase();
+    return {
+      date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : '',
+      merchant,
+      currency,
+      total_eur: Number.isFinite(total) ? total : null,
+      items: normItems.slice(0, 40)
+    };
+  }
+
+  function suggestCategoryIdFromText(text) {
+    const t = String(text || '').toLowerCase();
+    const rules = [
+      ['cat_restauration', /restaurant|café|cafe|boulanger|pizza|kebab|menu|snack|brasserie/],
+      ['cat_transport', /uber|taxi|sncf|ratp|essence|carburant|péage|peage|parking|autoroute|gasoil|diesel|sp95|e10/],
+      ['cat_logement', /loyer|edf|engie|électricité|electricite|gaz|eau|internet|orange|sfr|free|bouygues/],
+      ['cat_sante', /pharm|médec|medec|dent|optiq|mutuelle|clinique|hopital|hôpital/],
+      ['cat_hygiene', /shampo|savon|dentifrice|lessive|hygi|parfum|cosm/],
+      ['cat_courses', /super|marché|marche|carrefour|leclerc|auchan|lidl|aldi|intermarch|monoprix|casino|franprix/],
+      ['cat_alimentation', /lait|pain|poulet|riz|pomme|fruit|légume|legume|viande|poisson|fromage|oeuf|yaourt|eau/]
+    ];
+    for (const [id, rx] of rules) { if (rx.test(t)) return id; }
+    return 'cat_courses';
+  }
+
+  function renderOcrResult(res) {
+    const box = $('ocrResult');
+    if (!box) return;
+    const items = res.items || [];
+    const total = res.total_eur != null ? formatEUR(centsRound(res.total_eur * 100)) : '-';
+    const date = res.date ? formatDateShort(res.date) : '-';
+    const merchant = res.merchant || '-';
+    const lines = items.length
+      ? '<div class="ocr-lines">' + items.map(it => {
+          const amt = it.amount != null ? formatEUR(centsRound(it.amount * 100)) : '';
+          const qty = (it.qty != null && it.unit) ? ` (${String(it.qty).replace('.', ',')} ${escapeHTML(it.unit)})` : '';
+          return `<div class="ocr-line"><span class="ocr-line-name">${escapeHTML(it.label || 'Article')}${qty}</span><span class="ocr-line-amt">${escapeHTML(amt)}</span></div>`;
+        }).join('') + '</div>'
+      : '<div class="muted small" style="margin-top:8px">Aucune ligne détaillée détectée (le total peut quand même être utilisé).</div>';
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div class="ocr-result-head">Ticket détecté</div>
+      <div class="ocr-result-meta">Date : <strong>${escapeHTML(date)}</strong> · Marchand : <strong>${escapeHTML(merchant)}</strong> · Total : <strong>${escapeHTML(total)}</strong>${items.length ? ` · ${items.length} ligne(s)` : ''}</div>
+      ${lines}
+      <div class="ocr-apply-row">
+        <button type="button" class="btn primary" id="btnApplyOcr">Appliquer au formulaire</button>
+        <button type="button" class="btn ghost" id="btnClearOcr">Effacer</button>
+      </div>
+      <p class="muted small" style="margin-top:8px">Vérifie les montants avant d'enregistrer (l'IA peut se tromper).</p>`;
+    const applyBtn = $('btnApplyOcr');
+    if (applyBtn) applyBtn.addEventListener('click', applyOcrResultToExpenseForm);
+    const clearBtn = $('btnClearOcr');
+    if (clearBtn) clearBtn.addEventListener('click', () => { clearOcrResult(); setOcrStatus('Résultat effacé.'); });
+  }
+
+  function applyOcrResultToExpenseForm() {
+    const res = ocrState.result;
+    if (!res) { showToast('Aucun résultat de scan à appliquer.', 'error'); return; }
+    if (res.date) $('expenseDate').value = res.date;
+    if (res.merchant) $('expenseStore').value = res.merchant;
+    if (res.total_eur != null && res.total_eur > 0) $('expenseAmount').value = formatAmountInput(centsRound(res.total_eur * 100));
+
+    const items = Array.isArray(res.items) ? res.items : [];
+    if (items.length === 1) {
+      $('expenseLabel').value = items[0].label || $('expenseLabel').value;
+      if (items[0].amount != null && items[0].amount > 0) $('expenseAmount').value = formatAmountInput(centsRound(items[0].amount * 100));
+    } else if (items.length > 1) {
+      const names = items.map(it => it.label).filter(Boolean).slice(0, 3);
+      const label = (res.merchant ? `Courses ${res.merchant}` : 'Courses ticket') + (names.length ? ` (${names.join(', ')}${items.length > 3 ? ', ...' : ''})` : '');
+      $('expenseLabel').value = label;
+    } else if (res.merchant && !$('expenseLabel').value.trim()) {
+      $('expenseLabel').value = `Ticket ${res.merchant}`;
+    }
+
+    const hintText = [res.merchant, ...items.map(i => i.label)].join(' ');
+    const suggested = suggestCategoryIdFromText(hintText);
+    if (suggested && $('expenseCategory')) $('expenseCategory').value = suggested;
+
+    if (!$('expenseDomain').value) $('expenseDomain').value = 'PERSO';
+    if ($('ocrDetails')) $('ocrDetails').open = false;
+    $('expenseAmount').dispatchEvent(new Event('input', { bubbles: true }));
+    showToast('Informations du ticket appliquées. Vérifie puis enregistre.', 'success');
+    setOcrStatus('Données appliquées au formulaire. Vérifie les montants avant d’enregistrer.', 'success');
+  }
+
+  async function scanTicketFromFile() {
+    if (ocrState.busy) return;
+    const fileInput = $('ocrTicketInput');
+    const file = fileInput && fileInput.files && fileInput.files[0];
+    if (!file) { setOcrStatus('Choisis d’abord une photo de ticket.', 'error'); return; }
+
+    const apiKey = (state.settings && state.settings.aiApiKey || '').trim();
+    if (!apiKey) {
+      setOcrStatus("Aucune clé AI Studio configurée. Ouvre Réglages pour ajouter ta clé, ou saisis la dépense manuellement.", 'error');
+      showToast('Scan indisponible sans clé API (mode manuel OK).', 'error');
+      return;
+    }
+    if (!navigator.onLine) {
+      setOcrStatus("Pas de connexion Internet. Le scan ticket n'est pas possible hors ligne ; saisis la dépense manuellement.", 'error');
+      return;
+    }
+
+    ocrState.busy = true;
+    const btn = $('btnScanTicket');
+    if (btn) { btn.disabled = true; btn.textContent = 'Analyse…'; }
+    clearOcrResult();
+    setOcrStatus('Préparation de l’image…');
+
+    try {
+      const { base64, mimeType, dataUrl } = await fileToDataUrl(file, 1600);
+      const preview = $('ocrPreview');
+      const wrap = $('ocrPreviewWrap');
+      if (preview && wrap) { preview.src = dataUrl; wrap.style.display = 'block'; }
+
+      setOcrStatus('Analyse du ticket en cours (connexion requise)…');
+      const model = (state.settings.aiModel || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const prompt = [
+        "Tu extrais les informations d'un ticket de caisse / facture.",
+        "Réponds UNIQUEMENT avec un JSON valide (sans markdown).",
+        'Schéma:',
+        '{"date":"YYYY-MM-DD ou vide","merchant":"enseigne ou vide","currency":"EUR","total_eur":number|null,"items":[{"label":"string","amount_eur":number|null,"qty":number|null,"unit":"kg|g|L|ml|piece|vide"}]}',
+        'Règles: montants en euros (nombre décimal), date au format YYYY-MM-DD si visible sinon "", ne mets pas de texte hors JSON.'
+      ].join('\n');
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30000);
+      let resp;
+      try {
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: mimeType, data: base64 } }] }],
+            generationConfig: { temperature: 0.1, responseMimeType: 'application/json' }
+          }),
+          signal: controller.signal
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      if (!resp.ok) {
+        let detail = '';
+        try { const errJson = await resp.json(); detail = errJson && errJson.error && errJson.error.message ? String(errJson.error.message) : ''; } catch (_) {}
+        throw new Error(`HTTP ${resp.status}${detail ? ' ' + detail : ''}`);
+      }
+      const data = await resp.json();
+      const text = (((data || {}).candidates || [])[0] || {}).content?.parts?.map(p => p.text || '').join('') || '';
+      const parsed = parseOcrJsonText(text);
+      const normalized = normalizeOcrResult(parsed);
+      if (!normalized.total_eur && (!normalized.items || !normalized.items.length) && !normalized.merchant && !normalized.date) {
+        throw new Error('Réponse OCR inutilisable');
+      }
+      ocrState.result = normalized;
+      renderOcrResult(normalized);
+      setOcrStatus('Ticket analysé. Vérifie les informations puis applique-les au formulaire.', 'success');
+    } catch (err) {
+      console.error('OCR ticket error', err);
+      setOcrStatus(friendlyOcrError(err), 'error');
+    } finally {
+      ocrState.busy = false;
+      if (btn) { btn.disabled = false; btn.textContent = 'Analyser le ticket'; }
+    }
+  }
+
+  function resetOcrUi() {
+    clearOcrResult();
+    setOcrStatus('');
+    const input = $('ocrTicketInput'); if (input) input.value = '';
+    const wrap = $('ocrPreviewWrap'); if (wrap) wrap.style.display = 'none';
+    const preview = $('ocrPreview'); if (preview) preview.removeAttribute('src');
+    const details = $('ocrDetails'); if (details) details.open = false;
+  }
+
   // ---------- EVENTS ----------
   function onCategoryChange() {
     const cat = getCategory($('expenseCategory').value);
@@ -2338,6 +2625,15 @@
     $('expenseAmount').addEventListener('input', updatePriceRefPreview);
     $('expenseQty').addEventListener('input', updatePriceRefPreview);
     $('expenseUnit').addEventListener('change', updatePriceRefPreview);
+    const btnScan = btnScanTicket;
+    if (btnScan) btnScan.addEventListener('click', scanTicketFromFile);
+    const ocrInput = ocrTicketInput;
+    if (ocrInput) ocrInput.addEventListener('change', () => {
+      clearOcrResult();
+      const f = ocrInput.files && ocrInput.files[0];
+      if (f) setOcrStatus('Photo sélectionnée : ' + f.name + '. Prêt à analyser (connexion requise).');
+      else setOcrStatus('');
+    });
     $('expensePrestation').addEventListener('change', () => {
       if ($('expensePrestation').value) $('expenseDomain').value = 'PRO';
     });
