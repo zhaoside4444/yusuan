@@ -585,8 +585,18 @@
           <div class="panel-head">
             <h2>Données & réglages</h2>
           </div>
-          <div class="more-list">
-            <button class="more-item" id="moreSettings">
+                              <div class="more-list">
+            <button class="more-item" id="moreFx">
+              <div class="more-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M7 7h11l-3-3m3 3-3 3"/><path d="M17 17H6l3-3m-3 3 3 3"/></svg>
+              </div>
+              <div class="more-text">
+                <div class="more-title">Devises & changes</div>
+                <div class="more-desc">Échanges EUR, solde cash voyage, hors ligne</div>
+              </div>
+              <div class="more-chevron">›</div>
+            </button>
+            id="moreSettings">
               <div class="more-icon">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2.1-1.6-1.5-2.6-2.4 1a7 7 0 0 0-1.7-1l-.3-2.6h-3l-.3 2.6a7 7 0 0 0-1.7 1l-2.4-1-1.5 2.6L5.1 11a7 7 0 0 0 0 2l-2.1 1.6 1.5 2.6 2.4-1a7 7 0 0 0 1.7 1l.3 2.6h3l.3-2.6a7 7 0 0 0 1.7-1l2.4 1 1.5-2.6L18.9 13a7 7 0 0 0 .1-1Z"/></svg>
               </div>
@@ -681,12 +691,28 @@
           <label class="field">
             <span>Équivalent en EUR (€)</span>
             <input type="text" inputmode="decimal" class="input" id="expenseAmountEur" placeholder="0,00" autocomplete="off">
-            <span class="field-hint">Montant compté dans le budget (en euros).</span>
+            <span class="field-hint">Montant compté dans le budget (en euros). Pour une CB, tu peux mettre une estimation puis corriger plus tard.</span>
           </label>
           <label class="field">
             <span id="expenseFxRateLabel">Taux (1 € = … devise)</span>
             <input type="text" inputmode="decimal" class="input" id="expenseFxRate" placeholder="ex. 155,20" autocomplete="off">
             <span class="field-hint">Optionnel : saisis le taux pour calculer l'EUR automatiquement (hors ligne).</span>
+          </label>
+        </div>
+        <div class="form-row fx-row" id="fxMetaRow" style="display:none">
+          <label class="field">
+            <span>Moyen de paiement</span>
+            <select class="input" id="expensePaymentMethod">
+              <option value="">Non précisé</option>
+              <option value="cash">Espèces (devise locale)</option>
+              <option value="card">Carte bancaire</option>
+              <option value="other">Autre</option>
+            </select>
+          </label>
+          <label class="field fx-pending-field">
+            <span>Statut EUR</span>
+            <label class="check-inline"><input type="checkbox" id="expenseEurPending"> <span>Montant EUR à confirmer (débit CB en attente)</span></label>
+            <span class="field-hint">Le montant EUR reste compté dans le budget ; corrige-le quand le débit réel est connu.</span>
           </label>
         </div>
         <p class="muted small fx-hint" id="fxHint" style="display:none;margin:-2px 0 10px"></p>
@@ -1176,6 +1202,71 @@
 
   <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
-  <script src="app.js"></script>
+    <!-- FX / DEVISES MODAL -->
+  <div class="modal-overlay" id="fxModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2>Devises & changes</h2>
+        <button class="icon-btn close-modal" data-close="fxModal" aria-label="Fermer">×</button>
+      </div>
+      <div class="form">
+        <div class="settings-section">
+          <h3>Soldes cash (estimés)</h3>
+          <p class="muted small">Calcul hors ligne : changes enregistrés moins dépenses en espèces dans la devise. Les paiements CB ne diminuent pas le cash.</p>
+          <div id="fxBalances" class="fx-balances"></div>
+        </div>
+
+        <div class="settings-section">
+          <h3>Nouvel échange EUR → devise</h3>
+          <form id="fxForm" class="stack" style="padding:0;gap:10px;">
+            <div class="form-row">
+              <label class="field"><span>Date</span><input type="date" class="input" id="fxDate"></label>
+              <label class="field"><span>Lieu / bureau (optionnel)</span><input type="text" class="input" id="fxPlace" placeholder="Aéroport, banque…"></label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>Montant donné (EUR)</span><input type="text" inputmode="decimal" class="input" id="fxFromEur" placeholder="ex. 200"></label>
+              <label class="field"><span>Devise reçue</span>
+                <select class="input" id="fxToCurrency">
+                  <option value="JPY">JPY (¥)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="THB">THB (฿)</option>
+                  <option value="CNY">CNY (¥)</option>
+                  <option value="KRW">KRW (₩)</option>
+                  <option value="GBP">GBP (£)</option>
+                  <option value="CHF">CHF</option>
+                  <option value="MAD">MAD</option>
+                  <option value="AED">AED</option>
+                  <option value="OTHER">Autre…</option>
+                </select>
+              </label>
+            </div>
+            <div class="form-row" id="fxToCurrencyOtherWrap" style="display:none">
+              <label class="field"><span>Code devise</span><input type="text" class="input" id="fxToCurrencyOther" placeholder="ex. VND" maxlength="6"></label>
+              <div></div>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>Montant reçu (devise)</span><input type="text" inputmode="decimal" class="input" id="fxToAmount" placeholder="ex. 32000"></label>
+              <label class="field"><span>Frais (EUR, optionnel)</span><input type="text" inputmode="decimal" class="input" id="fxFeeEur" placeholder="ex. 3"></label>
+            </div>
+            <p class="muted small" id="fxRatePreview">Saisis les montants pour voir le taux.</p>
+            <div class="form-actions" style="padding-top:0">
+              <div></div>
+              <div class="form-actions-right">
+                <button type="submit" class="btn primary">Enregistrer l'échange</button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <div class="settings-section">
+          <h3>Historique des changes</h3>
+          <div id="fxHistory" class="fx-history"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script src="app.js"></script>
 </body>
 </html>

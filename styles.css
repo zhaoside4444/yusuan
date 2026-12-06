@@ -939,3 +939,16 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 /* FX / multi-currency */
 .expense-amount-original { font-size: 11px; font-weight: 600; color: #8a6a5d; margin-top: 3px; white-space: nowrap; text-align: right; }
 .fx-hint { color: #7a5a4a; background: #fbf6f3; border: 1px dashed #ecdeda; border-radius: 10px; padding: 8px 10px; }
+
+
+/* FX modal */
+.fx-balances { display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; }
+.fx-balance-item { background:#fbf7f5; border:1px solid #eee3de; border-radius:12px; padding:10px 12px; }
+.fx-balance-cur { font-size:12px; color:#7a5a4a; font-weight:700; }
+.fx-balance-val { font-size:18px; font-weight:800; color:#3a241d; margin-top:4px; }
+.fx-history { display:flex; flex-direction:column; gap:8px; }
+.fx-history-item { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; padding:10px 0; border-bottom:1px dashed #eadeda; }
+.fx-history-item:last-child { border-bottom:none; }
+.fx-history-title { font-weight:700; color:#3a241d; }
+.check-inline { display:flex; gap:8px; align-items:flex-start; font-size:13px; color:#5a3b31; }
+.check-inline input { margin-top:2px; }

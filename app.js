@@ -217,6 +217,7 @@
     s.envelopes = Array.isArray(s.envelopes) ? s.envelopes : [];
     s.recurring = Array.isArray(s.recurring) ? s.recurring : [];
     s.shoppingLists = Array.isArray(s.shoppingLists) ? s.shoppingLists : [];
+    s.fxExchanges = Array.isArray(s.fxExchanges) ? s.fxExchanges : [];
     s.settings = s.settings || {};
     if (typeof s.settings.monthlyBudgetCents !== 'number') s.settings.monthlyBudgetCents = 0;
     if (!s.settings.monthlyBudgets || typeof s.settings.monthlyBudgets !== 'object') s.settings.monthlyBudgets = {};
@@ -229,6 +230,7 @@
     if (typeof s.settings.aiModel !== 'string') s.settings.aiModel = 'gemini-2.5-flash';
     s.expenses = s.expenses.map(e => isPriceObservation(e) ? enrichPriceObservation(e) : enrichExpense(e));
     s.recurring = s.recurring.map(r => migrateRecurring(r)).filter(Boolean);
+    s.fxExchanges = s.fxExchanges.map(x => migrateFxExchange(x)).filter(Boolean);
     s.shoppingLists = s.shoppingLists.map(l => migrateShoppingList(l)).filter(Boolean);
     return s;
   }
@@ -392,7 +394,7 @@
     return '1 € = ' + formatNumberFR(n, 4) + ' ' + code;
   }
 
-function enrichExpense(e) {
+  function enrichExpense(e) {
     const ref = computeRefPrice(e.amountCents, parseQty(e.qty), e.unit);
     e.refPrice = ref ? ref.perBase : null;
     e.refUnit = ref ? ref.baseUnit : null;
@@ -412,28 +414,63 @@ function enrichExpense(e) {
     e.periodEnd = e.periodEnd || '';
     // currency (offline-friendly): budget uses amountCents (EUR). original currency is optional.
     e.currency = normalizeCurrency(e.currency || 'EUR');
+    e.eurPending = !!e.eurPending;
+    e.paymentMethod = (e.paymentMethod === 'card' || e.paymentMethod === 'cash' || e.paymentMethod === 'other') ? e.paymentMethod : '';
     if (e.currency === 'EUR') {
       e.originalAmountCents = Number(e.amountCents) || 0;
       e.fxRate = 1;
+      e.eurPending = false;
     } else {
       const dec = currencyDecimals(e.currency);
       if (e.originalAmountCents == null || e.originalAmountCents === '') {
-        // migration fallback: keep original unknown but coherent
         e.originalAmountCents = null;
       } else {
         e.originalAmountCents = Math.round(Number(e.originalAmountCents) || 0);
       }
       e.fxRate = (e.fxRate != null && e.fxRate !== '' && isFinite(Number(e.fxRate)) && Number(e.fxRate) > 0) ? Number(e.fxRate) : null;
-      // if original amount known but EUR missing, try to compute
       if ((!e.amountCents || e.amountCents <= 0) && e.originalAmountCents != null && e.fxRate) {
         const originalMajor = e.originalAmountCents / Math.pow(10, dec);
         e.amountCents = Math.round((originalMajor / e.fxRate) * 100);
       }
+      if (!Number.isFinite(Number(e.amountCents)) || Number(e.amountCents) < 0) e.amountCents = 0;
     }
     return e;
   }
 
-  function isPriceObservation(e) { return e && e.type === 'price_observation'; }
+  function migrateFxExchange(x) {
+    if (!x || typeof x !== 'object') return null;
+    x.id = x.id || uid('fx');
+    x.date = x.date || todayISO();
+    x.fromCurrency = 'EUR';
+    x.toCurrency = normalizeCurrency(x.toCurrency || 'USD');
+    x.fromCents = Math.max(0, Math.round(Number(x.fromCents) || 0));
+    const dec = currencyDecimals(x.toCurrency);
+    x.toMinor = Math.max(0, Math.round(Number(x.toMinor) || 0));
+    x.feeCents = Math.max(0, Math.round(Number(x.feeCents) || 0));
+    x.rate = (x.rate != null && isFinite(Number(x.rate)) && Number(x.rate) > 0) ? Number(x.rate) : (x.fromCents > 0 ? ((x.toMinor / Math.pow(10, dec)) / ((x.fromCents - x.feeCents) > 0 ? ((x.fromCents - x.feeCents) / 100) : (x.fromCents / 100))) : null);
+    x.place = (x.place || '').trim();
+    x.note = (x.note || '').trim();
+    return x;
+  }
+
+  function fxWalletBalances() {
+    const out = {};
+    for (const x of (state.fxExchanges || [])) {
+      const cur = normalizeCurrency(x.toCurrency);
+      if (cur === 'EUR') continue;
+      out[cur] = (out[cur] || 0) + (Number(x.toMinor) || 0);
+    }
+    for (const e of realExpenses()) {
+      const cur = normalizeCurrency(e.currency || 'EUR');
+      if (cur === 'EUR') continue;
+      if (e.paymentMethod !== 'cash') continue;
+      if (e.originalAmountCents == null) continue;
+      out[cur] = (out[cur] || 0) - (Number(e.originalAmountCents) || 0);
+    }
+    return out;
+  }
+
+function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   function isRealExpense(e) { return !isPriceObservation(e); }
   function realExpenses() { return state.expenses.filter(isRealExpense); }
 
@@ -788,6 +825,11 @@ function enrichExpense(e) {
     if (e.currency && e.currency !== 'EUR' && e.originalAmountCents != null) {
       metaParts.push('<span class="dot"></span><span>' + escapeHTML(formatMoneyMinor(e.originalAmountCents, e.currency)) + (e.fxRate ? ' · ' + escapeHTML(formatFxRate(e.fxRate, e.currency)) : '') + '</span>');
     }
+    if (e.currency && e.currency !== 'EUR' && e.paymentMethod) {
+      const pm = e.paymentMethod === 'cash' ? 'Espèces' : (e.paymentMethod === 'card' ? 'CB' : 'Autre');
+      metaParts.push('<span class="dot"></span><span>' + pm + '</span>');
+    }
+    if (e.eurPending) metaParts.push('<span class="dot"></span><span style="color:#b45309;font-weight:700">EUR à confirmer</span>');
     const n = NECESSITY[e.necessity] || NECESSITY.besoin;
     const ref = (e.refPrice && e.refUnit) ? `<div class="expense-meta" style="margin-top:4px"><span style="color:#8a5a4a">${escapeHTML(formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2))} €/${escapeHTML(e.refUnit)}</span>${e.qty ? '<span class="dot"></span><span>' + escapeHTML(String(e.qty)) + ' ' + escapeHTML(e.unit || '') + '</span>' : ''}</div>` : '';
     return `
@@ -1604,6 +1646,7 @@ function enrichExpense(e) {
     const cur = getSelectedExpenseCurrency();
     const isFx = cur !== 'EUR';
     const row = $('fxRow'); if (row) row.style.display = isFx ? '' : 'none';
+    const meta = $('fxMetaRow'); if (meta) meta.style.display = isFx ? '' : 'none';
     const hint = $('fxHint'); if (hint) hint.style.display = isFx ? '' : 'none';
     const other = $('expenseCurrencyOtherWrap'); if (other) other.style.display = (($('expenseCurrency') && $('expenseCurrency').value === 'OTHER')) ? '' : 'none';
     const label = $('expenseAmountLabel'); if (label) label.textContent = isFx ? `Montant (${cur})` : 'Montant (€)';
@@ -1611,6 +1654,8 @@ function enrichExpense(e) {
     if (!isFx) {
       if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
       if ($('expenseFxRate')) $('expenseFxRate').value = '';
+      if ($('expensePaymentMethod')) $('expensePaymentMethod').value = '';
+      if ($('expenseEurPending')) $('expenseEurPending').checked = false;
       if (hint) hint.textContent = '';
       return;
     }
@@ -1621,6 +1666,7 @@ function enrichExpense(e) {
     if (originalMinor != null && originalMinor > 0) parts.push(`Payé : ${formatMoneyMinor(originalMinor, cur)}`);
     if (eurCents != null && eurCents > 0) parts.push(`Budget : ${formatEUR(eurCents)}`);
     if (rate && rate > 0) parts.push(formatFxRate(rate, cur));
+    if ($('expenseEurPending') && $('expenseEurPending').checked) parts.push('EUR à confirmer');
     if (hint) hint.textContent = parts.length ? parts.join(' · ') + ' (hors ligne, taux manuel).' : "Saisis le montant en devise puis l'équivalent EUR, ou un taux pour le calculer.";
   }
 
@@ -1663,10 +1709,13 @@ function enrichExpense(e) {
     let amountCents = null;
     let originalAmountCents = null;
     let fxRate = 1;
+    const paymentMethod = ($('expensePaymentMethod') && $('expensePaymentMethod').value) || '';
+    let eurPending = !!($('expenseEurPending') && $('expenseEurPending').checked);
 
     if (currency === 'EUR') {
       amountCents = parseAmountToCents(rawAmount);
       originalAmountCents = amountCents;
+      eurPending = false;
       if (amountCents === null || amountCents <= 0) { showToast('Montant invalide. Exemples : 12,50 ou 3*2,40', 'error'); $('expenseAmount').focus(); return; }
     } else {
       originalAmountCents = parseAmountToMinor(rawAmount, currency);
@@ -1686,7 +1735,14 @@ function enrichExpense(e) {
         if ($('expenseAmountEur')) $('expenseAmountEur').focus();
         return;
       }
-      if (amountCents === null || amountCents <= 0) { showToast("Équivalent EUR invalide.", 'error'); if ($('expenseAmountEur')) $('expenseAmountEur').focus(); return; }
+      if ((amountCents === null || amountCents <= 0) && eurPending) {
+        amountCents = 0;
+        fxRate = null;
+        showToast("Dépense enregistrée avec EUR à confirmer (0 € provisoire). Pense à corriger le montant EUR plus tard.", 'warning', 3200);
+      } else if (amountCents === null || amountCents <= 0) {
+        showToast("Équivalent EUR invalide. Saisis un EUR estimé (ou coche « EUR à confirmer »).", 'error');
+        if ($('expenseAmountEur')) $('expenseAmountEur').focus(); return;
+      }
     }
 
     const label = $('expenseLabel').value.trim();
@@ -1712,7 +1768,7 @@ function enrichExpense(e) {
       id: id || uid('exp'),
       date, amountCents, label, categoryId, domain, necessity, prestationId,
       qty: qty, unit: qty ? unit : '', product, store, note,
-      currency, originalAmountCents, fxRate
+      currency, originalAmountCents, fxRate, paymentMethod, eurPending
     });
 
     if (id) {
@@ -1765,6 +1821,8 @@ function enrichExpense(e) {
     if ($('expenseCurrencyOther')) $('expenseCurrencyOther').value = '';
     if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
     if ($('expenseFxRate')) $('expenseFxRate').value = '';
+    if ($('expensePaymentMethod')) $('expensePaymentMethod').value = '';
+    if ($('expenseEurPending')) $('expenseEurPending').checked = false;
 
     // sensible default category
     if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
@@ -1791,6 +1849,8 @@ function enrichExpense(e) {
         if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
         if ($('expenseFxRate')) $('expenseFxRate').value = '';
       }
+      if ($('expensePaymentMethod')) $('expensePaymentMethod').value = e.paymentMethod || '';
+      if ($('expenseEurPending')) $('expenseEurPending').checked = !!e.eurPending;
       $('expenseDate').value = e.date || todayISO();
       $('expenseLabel').value = e.label || '';
       $('expenseCategory').value = e.categoryId;
@@ -2721,6 +2781,114 @@ function enrichExpense(e) {
     // auto set domain if prestation selected
   }
 
+
+  // ---------- FX / DEVISES ----------
+  function getSelectedFxCurrency() {
+    const sel = $('fxToCurrency');
+    if (!sel) return 'JPY';
+    if (sel.value === 'OTHER') {
+      const code = normalizeCurrency((($('fxToCurrencyOther') && $('fxToCurrencyOther').value) || '').trim().toUpperCase());
+      return code || 'JPY';
+    }
+    return normalizeCurrency(sel.value || 'JPY');
+  }
+
+  function updateFxFormUi() {
+    const otherWrap = $('fxToCurrencyOtherWrap');
+    if (otherWrap) otherWrap.style.display = ($('fxToCurrency') && $('fxToCurrency').value === 'OTHER') ? '' : 'none';
+    const cur = getSelectedFxCurrency();
+    const fromCents = parseAmountToCents(($('fxFromEur') && $('fxFromEur').value) || '');
+    const feeCents = parseAmountToCents(($('fxFeeEur') && $('fxFeeEur').value) || '') || 0;
+    const toMinor = parseAmountToMinor(($('fxToAmount') && $('fxToAmount').value) || '', cur);
+    const preview = $('fxRatePreview');
+    if (!preview) return;
+    if (fromCents > 0 && toMinor != null && toMinor > 0) {
+      const netCents = Math.max(1, fromCents - feeCents);
+      const rate = minorToMajor(toMinor, cur) / (netCents / 100);
+      const grossRate = minorToMajor(toMinor, cur) / (fromCents / 100);
+      preview.textContent = `Taux réel (hors frais) : 1 € = ${formatNumberFR(rate, 4)} ${cur}` + (feeCents > 0 ? ` · taux brut : 1 € = ${formatNumberFR(grossRate, 4)} ${cur}` : '') + ' · Hors ligne.';
+    } else {
+      preview.textContent = 'Saisis les montants pour voir le taux.';
+    }
+  }
+
+  function renderFxModal() {
+    if ($('fxDate') && !$('fxDate').value) $('fxDate').value = todayISO();
+    updateFxFormUi();
+    const balances = fxWalletBalances();
+    const entries = Object.entries(balances).sort((a,b)=>a[0].localeCompare(b[0]));
+    const balEl = $('fxBalances');
+    if (balEl) {
+      balEl.innerHTML = entries.length ? entries.map(([cur, minor]) => `
+        <div class="fx-balance-item">
+          <div class="fx-balance-cur">${escapeHTML(cur)}</div>
+          <div class="fx-balance-val">${escapeHTML(formatMoneyMinor(minor, cur))}</div>
+          <div class="fx-balance-sub muted small">${minor < 0 ? 'Solde négatif (vérifie les saisies)' : 'Cash estimé restant'}</div>
+        </div>`).join('') : '<div class="muted small">Aucun solde devise. Enregistre un échange ou une dépense en espèces.</div>';
+    }
+    const hist = $('fxHistory');
+    if (hist) {
+      const items = (state.fxExchanges || []).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||'') || b.id.localeCompare(a.id));
+      hist.innerHTML = items.length ? items.map(x => {
+        const cur = normalizeCurrency(x.toCurrency);
+        const rate = x.rate ? ` · 1 € = ${formatNumberFR(x.rate, 4)} ${escapeHTML(cur)}` : '';
+        const fee = x.feeCents ? ` · frais ${escapeHTML(formatEUR(x.feeCents))}` : '';
+        return `<div class="fx-history-item">
+          <div class="fx-history-main">
+            <div class="fx-history-title">${escapeHTML(formatEUR(x.fromCents))} → ${escapeHTML(formatMoneyMinor(x.toMinor, cur))}</div>
+            <div class="muted small">${escapeHTML(formatDateShort(x.date))}${x.place ? ' · ' + escapeHTML(x.place) : ''}${rate}${fee}${x.note ? ' · ' + escapeHTML(x.note) : ''}</div>
+          </div>
+          <button class="btn ghost tiny" data-del-fx="${x.id}">Suppr.</button>
+        </div>`;
+      }).join('') : '<div class="muted small">Aucun échange enregistré.</div>';
+      hist.querySelectorAll('[data-del-fx]').forEach(btn => btn.addEventListener('click', () => {
+        const id = btn.dataset.delFx;
+        if (!confirm('Supprimer cet échange ?')) return;
+        state.fxExchanges = (state.fxExchanges || []).filter(x => x.id !== id);
+        saveState();
+        renderFxModal();
+        showToast('Échange supprimé.');
+      }));
+    }
+  }
+
+  function openFxModal() {
+    if ($('fxDate') && !$('fxDate').value) $('fxDate').value = todayISO();
+    renderFxModal();
+    openModal('fxModal');
+  }
+
+  function saveFxFromForm(e) {
+    e.preventDefault();
+    const cur = getSelectedFxCurrency();
+    const fromCents = parseAmountToCents(($('fxFromEur') && $('fxFromEur').value) || '');
+    const toMinor = parseAmountToMinor(($('fxToAmount') && $('fxToAmount').value) || '', cur);
+    const feeCents = parseAmountToCents(($('fxFeeEur') && $('fxFeeEur').value) || '') || 0;
+    if (!fromCents || fromCents <= 0) { showToast('Montant EUR invalide.', 'error'); return; }
+    if (toMinor == null || toMinor <= 0) { showToast(`Montant reçu invalide en ${cur}.`, 'error'); return; }
+    const netCents = Math.max(1, fromCents - feeCents);
+    const rate = minorToMajor(toMinor, cur) / (netCents / 100);
+    const item = migrateFxExchange({
+      id: uid('fx'),
+      date: ($('fxDate') && $('fxDate').value) || todayISO(),
+      fromCurrency: 'EUR',
+      toCurrency: cur,
+      fromCents,
+      toMinor,
+      feeCents,
+      rate,
+      place: (($('fxPlace') && $('fxPlace').value) || '').trim(),
+      note: ''
+    });
+    state.fxExchanges = state.fxExchanges || [];
+    state.fxExchanges.push(item);
+    saveState();
+    const form = $('fxForm');
+    if (form) form.reset();
+    if ($('fxDate')) $('fxDate').value = todayISO();
+    renderFxModal();
+    showToast(feeCents > 0 ? 'Échange enregistré. Pense à saisir les frais en dépense si besoin.' : 'Échange enregistré.', 'success');
+  }
   function bindEvents() {
     // nav
     qsa('.nav-item[data-page]').forEach(btn => btn.addEventListener('click', () => navigate(btn.dataset.page)));
@@ -2733,6 +2901,8 @@ function enrichExpense(e) {
     if (moreSettings) moreSettings.addEventListener('click', openSettings);
     const moreExportCsv = $('moreExportCsv');
     if (moreExportCsv) moreExportCsv.addEventListener('click', exportCSV);
+    const moreFx = $('moreFx');
+    if (moreFx) moreFx.addEventListener('click', openFxModal);
 
     // month picker
     $('prevMonth').addEventListener('click', () => { currentMonth = shiftMonth(currentMonth, -1); render(); });
@@ -2802,6 +2972,15 @@ function enrichExpense(e) {
     if (btnNewPriceObs) btnNewPriceObs.addEventListener('click', () => openPriceObsModal());
     const priceObsForm = $('priceObsForm');
     if (priceObsForm) priceObsForm.addEventListener('submit', savePriceObsFromForm);
+
+    // FX modal
+    const fxForm = $('fxForm');
+    if (fxForm) fxForm.addEventListener('submit', saveFxFromForm);
+    ['fxFromEur','fxToAmount','fxFeeEur'].forEach(id => { const el=$(id); if(el) el.addEventListener('input', updateFxFormUi); });
+    const fxToCurrency = $('fxToCurrency');
+    if (fxToCurrency) fxToCurrency.addEventListener('change', updateFxFormUi);
+    const fxToOther = $('fxToCurrencyOther');
+    if (fxToOther) fxToOther.addEventListener('input', updateFxFormUi);
     const btnDeletePriceObs = $('btnDeletePriceObs');
     if (btnDeletePriceObs) btnDeletePriceObs.addEventListener('click', deletePriceObs);
     ['priceObsAmount','priceObsQty','priceObsUnit'].forEach(id => {
@@ -2847,6 +3026,10 @@ function enrichExpense(e) {
     if (fxEur) fxEur.addEventListener('input', syncFxFromEur);
     const fxRateEl = $('expenseFxRate');
     if (fxRateEl) fxRateEl.addEventListener('input', syncFxFromRate);
+    const pm = $('expensePaymentMethod');
+    if (pm) pm.addEventListener('change', updateFxUi);
+    const pend = $('expenseEurPending');
+    if (pend) pend.addEventListener('change', updateFxUi);
     const btnScan = btnScanTicket;
     if (btnScan) btnScan.addEventListener('click', scanTicketFromFile);
     const ocrInput = ocrTicketInput;
