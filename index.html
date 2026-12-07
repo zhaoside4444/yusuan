@@ -107,6 +107,14 @@
             </div>
             <div id="alertsList" class="alerts-list"></div>
           </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h2>Garanties</h2>
+              <span class="pill muted" id="warrantyAlertCount">0</span>
+            </div>
+            <div id="warrantyAlertsList" class="alerts-list"></div>
+          </div>
         </div>
 
         
@@ -819,10 +827,31 @@
           </div>
         </details>
 
-        <label class="field">
+                <label class="field">
           <span>Note (optionnel)</span>
-          <input type="text" class="input" id="expenseNote" placeholder="Remarque, n° ticket…">
+          <input type="text" class="input" id="expenseNote" placeholder="Remarque, n° ticket...">
         </label>
+
+        <details class="details-block" id="warrantyDetails">
+          <summary>Garantie (optionnel)</summary>
+          <div class="details-body">
+            <label class="check-inline" style="margin-bottom:10px;">
+              <input type="checkbox" id="expenseHasWarranty">
+              <span>Ce produit a une garantie</span>
+            </label>
+            <div class="form-row" id="warrantyFields">
+              <label class="field">
+                <span>Durée (mois)</span>
+                <input type="number" min="1" step="1" class="input" id="expenseWarrantyMonths" placeholder="ex. 24">
+              </label>
+              <label class="field">
+                <span>Fin de garantie</span>
+                <input type="date" class="input" id="expenseWarrantyEnd">
+              </label>
+            </div>
+            <p class="muted small">Saisis une durée (la date de fin se calcule) ou directement la date de fin. Une alerte apparaîtra sur l'accueil à l'approche de l'échéance.</p>
+          </div>
+        </details>
 
         <div class="form-actions">
           <button type="button" class="btn danger ghost" id="btnDeleteExpense" style="display:none">Supprimer</button>

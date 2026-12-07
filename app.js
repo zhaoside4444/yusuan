@@ -42,6 +42,39 @@
   const monthKey = (dateISO) => (dateISO || todayISO()).slice(0, 7);
   const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
+
+  function addMonthsToISODate(iso, months) {
+    if (!iso) return '';
+    const m = Math.max(1, Math.round(Number(months) || 0));
+    const dt = new Date(iso + 'T00:00:00');
+    if (isNaN(dt.getTime())) return '';
+    const day = dt.getDate();
+    dt.setMonth(dt.getMonth() + m);
+    if (dt.getDate() < day) dt.setDate(0);
+    const off = dt.getTimezoneOffset();
+    return new Date(dt.getTime() - off * 60000).toISOString().slice(0, 10);
+  }
+
+  function daysUntil(isoDate) {
+    if (!isoDate) return null;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const d = new Date(isoDate + 'T00:00:00');
+    if (isNaN(d.getTime())) return null;
+    const target = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    return Math.round((target - today) / 86400000);
+  }
+
+  function warrantyStatus(e) {
+    if (!e || !e.hasWarranty || !e.warrantyEnd) return null;
+    const daysLeft = daysUntil(e.warrantyEnd);
+    if (daysLeft == null) return null;
+    let level = 'ok';
+    if (daysLeft < 0) level = 'expired';
+    else if (daysLeft <= 7) level = 'danger';
+    else if (daysLeft <= 30) level = 'warn';
+    return { level, daysLeft, end: e.warrantyEnd };
+  }
   function parseAmountToCents(input) {
     if (input === null || input === undefined) return null;
     let s = String(input).trim();
@@ -76,7 +109,24 @@
   }
 
 
-  function updatePriceRefPreview() {
+  
+  function updateWarrantyUi() {
+    const has = !!($('expenseHasWarranty') && $('expenseHasWarranty').checked);
+    const fields = $('warrantyFields');
+    if (fields) fields.style.display = has ? '' : 'none';
+    const monthsEl = $('expenseWarrantyMonths');
+    const endEl = $('expenseWarrantyEnd');
+    const dateEl = $('expenseDate');
+    if (!has) return;
+    // If months set and end empty (or months changed), auto compute end
+    const months = monthsEl ? Math.max(0, Math.round(Number(monthsEl.value) || 0)) : 0;
+    const baseDate = (dateEl && dateEl.value) || todayISO();
+    if (months > 0 && endEl && !endEl.dataset.manual) {
+      endEl.value = addMonthsToISODate(baseDate, months) || endEl.value;
+    }
+  }
+
+function updatePriceRefPreview() {
     const cur = typeof getSelectedExpenseCurrency === 'function' ? getSelectedExpenseCurrency() : 'EUR';
     let cents = parseAmountToCents($('expenseAmount').value);
     if (cur !== 'EUR') {
@@ -397,7 +447,7 @@
     return '1 € = ' + formatNumberFR(n, 4) + ' ' + code;
   }
 
-  function enrichExpense(e) {
+    function enrichExpense(e) {
     const ref = computeRefPrice(e.amountCents, parseQty(e.qty), e.unit);
     e.refPrice = ref ? ref.perBase : null;
     e.refUnit = ref ? ref.baseUnit : null;
@@ -419,6 +469,12 @@
     e.currency = normalizeCurrency(e.currency || 'EUR');
     e.eurPending = !!e.eurPending;
     e.paymentMethod = (e.paymentMethod === 'card' || e.paymentMethod === 'cash' || e.paymentMethod === 'other') ? e.paymentMethod : '';
+    // warranty (optional)
+    e.hasWarranty = !!e.hasWarranty;
+    e.warrantyMonths = (e.warrantyMonths != null && e.warrantyMonths !== '' && isFinite(Number(e.warrantyMonths)) && Number(e.warrantyMonths) > 0) ? Math.round(Number(e.warrantyMonths)) : null;
+    e.warrantyEnd = e.warrantyEnd || '';
+    if (!e.hasWarranty) { e.warrantyMonths = null; e.warrantyEnd = ''; }
+    else if (!e.warrantyEnd && e.warrantyMonths && e.date) { e.warrantyEnd = addMonthsToISODate(e.date, e.warrantyMonths); }
     if (e.currency === 'EUR') {
       e.originalAmountCents = Number(e.amountCents) || 0;
       e.fxRate = 1;
@@ -438,22 +494,6 @@
       if (!Number.isFinite(Number(e.amountCents)) || Number(e.amountCents) < 0) e.amountCents = 0;
     }
     return e;
-  }
-
-  function migrateFxExchange(x) {
-    if (!x || typeof x !== 'object') return null;
-    x.id = x.id || uid('fx');
-    x.date = x.date || todayISO();
-    x.fromCurrency = 'EUR';
-    x.toCurrency = normalizeCurrency(x.toCurrency || 'USD');
-    x.fromCents = Math.max(0, Math.round(Number(x.fromCents) || 0));
-    const dec = currencyDecimals(x.toCurrency);
-    x.toMinor = Math.max(0, Math.round(Number(x.toMinor) || 0));
-    x.feeCents = Math.max(0, Math.round(Number(x.feeCents) || 0));
-    x.rate = (x.rate != null && isFinite(Number(x.rate)) && Number(x.rate) > 0) ? Number(x.rate) : (x.fromCents > 0 ? ((x.toMinor / Math.pow(10, dec)) / ((x.fromCents - x.feeCents) > 0 ? ((x.fromCents - x.feeCents) / 100) : (x.fromCents / 100))) : null);
-    x.place = (x.place || '').trim();
-    x.note = (x.note || '').trim();
-    return x;
   }
 
   function fxWalletBalances() {
@@ -811,31 +851,68 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
     if (active.length === 0) {
       container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><div>Aucune alerte</div><p>Les acomptes des prestations en cours sont sous contrôle.</p></div>`;
-      return;
+    } else {
+      const levelLabel = { warn: 'Vigilance 70 %', danger: 'Danger 90 %', over: 'Dépassement 100 %' };
+      const icon = { warn: '!', danger: '!', over: '×' };
+      container.innerHTML = active
+        .sort((a, b) => b.m.ratio - a.m.ratio)
+        .map(({ p, m }) => {
+          const over = m.spent - m.deposit;
+          const text = over > 0
+            ? `Dépassement de ${formatEUR(over)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`
+            : `Il reste ${formatEUR(m.remainingOnDeposit)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`;
+          return `
+            <div class="alert-item ${m.level}" data-open-prestation="${p.id}" role="button" tabindex="0">
+              <div class="alert-icon">${icon[m.level]}</div>
+              <div class="alert-body">
+                <div class="alert-title">${escapeHTML(p.name)} <span class="pill ${m.level}" style="margin-left:6px">${levelLabel[m.level]}</span></div>
+                <div class="alert-text">${text}</div>
+              </div>
+            </div>`;
+        }).join('');
+
+      container.querySelectorAll('[data-open-prestation]').forEach(el => {
+        el.addEventListener('click', () => openPrestationDetail(el.dataset.openPrestation));
+        el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openPrestationDetail(el.dataset.openPrestation); });
+      });
     }
 
-    const levelLabel = { warn: 'Vigilance 70 %', danger: 'Danger 90 %', over: 'Dépassement 100 %' };
-    const icon = { warn: '!', danger: '!', over: '×' };
-    container.innerHTML = active
-      .sort((a, b) => b.m.ratio - a.m.ratio)
-      .map(({ p, m }) => {
-        const over = m.spent - m.deposit;
-        const text = over > 0
-          ? `Dépassement de ${formatEUR(over)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`
-          : `Il reste ${formatEUR(m.remainingOnDeposit)} sur l'acompte (${formatEUR(m.spent)} / ${formatEUR(m.deposit)}).`;
-        return `
-          <div class="alert-item ${m.level}" data-open-prestation="${p.id}" role="button" tabindex="0">
-            <div class="alert-icon">${icon[m.level]}</div>
-            <div class="alert-body">
-              <div class="alert-title">${escapeHTML(p.name)} <span class="pill ${m.level}" style="margin-left:6px">${levelLabel[m.level]}</span></div>
-              <div class="alert-text">${text}</div>
-            </div>
-          </div>`;
-      }).join('');
+    renderWarrantyAlerts();
+  }
 
-    container.querySelectorAll('[data-open-prestation]').forEach(el => {
-      el.addEventListener('click', () => openPrestationDetail(el.dataset.openPrestation));
-      el.addEventListener('keydown', (e) => { if (e.key === 'Enter') openPrestationDetail(el.dataset.openPrestation); });
+  function renderWarrantyAlerts() {
+    const container = $('warrantyAlertsList');
+    const countEl = $('warrantyAlertCount');
+    if (!container) return;
+    const items = realExpenses()
+      .map(e => ({ e, w: warrantyStatus(e) }))
+      .filter(x => x.w && x.w.level !== 'ok')
+      .sort((a,b) => a.w.daysLeft - b.w.daysLeft || (b.e.date||'').localeCompare(a.e.date||''));
+    if (countEl) countEl.textContent = String(items.length);
+    if (!items.length) {
+      container.innerHTML = `<div class="empty-state"><div class="empty-icon">✓</div><div>Aucune alerte garantie</div><p>Les garanties enregistrées sont encore valides, ou aucune garantie n'est suivie.</p></div>`;
+      return;
+    }
+    const label = { warn: 'Fin proche', danger: 'Expire très bientôt', expired: 'Expirée' };
+    container.innerHTML = items.map(({ e, w }) => {
+      const days = w.daysLeft;
+      const when = days < 0 ? `expirée depuis ${Math.abs(days)} j` : (days === 0 ? "expire aujourd'hui" : `expire dans ${days} j`);
+      const icon = days < 0 ? '!' : '⏰';
+      const cls = w.level === 'expired' ? 'over' : w.level;
+      const product = e.product || e.label || 'Produit';
+      return `
+        <div class="alert-item ${cls}" data-edit-expense="${e.id}" role="button" tabindex="0">
+          <div class="alert-icon">${icon}</div>
+          <div class="alert-body">
+            <div class="alert-title">${escapeHTML(product)} <span class="pill ${cls}" style="margin-left:6px">${label[w.level]}</span></div>
+            <div class="alert-text">${escapeHTML(when)} (fin : ${escapeHTML(formatDateShort(e.warrantyEnd))}). ${e.store ? 'Enseigne : ' + escapeHTML(e.store) + '.' : ''}</div>
+          </div>
+        </div>`;
+    }).join('');
+    container.querySelectorAll('[data-edit-expense]').forEach(el => {
+      const open = () => openExpenseModal(el.dataset.editExpense);
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') open(); });
     });
   }
 
@@ -866,6 +943,12 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       metaParts.push('<span class="dot"></span><span>' + pm + '</span>');
     }
     if (e.eurPending) metaParts.push('<span class="dot"></span><span style="color:#b45309;font-weight:700">EUR à confirmer</span>');
+    const w = warrantyStatus(e);
+    if (w) {
+      const cls = w.level==='expired'?'over':(w.level==='danger'?'danger':(w.level==='warn'?'warn':'muted'));
+      const txt = w.daysLeft < 0 ? `Garantie expirée (${formatDateShort(e.warrantyEnd)})` : (w.daysLeft===0 ? `Garantie: dernier jour` : `Garantie: ${w.daysLeft} j (fin ${formatDateShort(e.warrantyEnd)})`);
+      metaParts.push(`<span class="dot"></span><span class="pill ${cls}" style="padding:2px 8px;font-size:10px">${escapeHTML(txt)}</span>`);
+    }
     const n = NECESSITY[e.necessity] || NECESSITY.besoin;
     const ref = (e.refPrice && e.refUnit) ? `<div class="expense-meta" style="margin-top:4px"><span style="color:#8a5a4a">${escapeHTML(formatNumberFR(e.refPrice, e.refPrice < 1 ? 3 : 2))} €/${escapeHTML(e.refUnit)}</span>${e.qty ? '<span class="dot"></span><span>' + escapeHTML(String(e.qty)) + ' ' + escapeHTML(e.unit || '') + '</span>' : ''}</div>` : '';
     return `
@@ -1806,6 +1889,21 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const paymentMethod = ($('expensePaymentMethod') && $('expensePaymentMethod').value) || '';
     let eurPending = !!($('expenseEurPending') && $('expenseEurPending').checked);
 
+    // warranty (optional)
+    const hasWarranty = !!($('expenseHasWarranty') && $('expenseHasWarranty').checked);
+    const warrantyMonthsRaw = $('expenseWarrantyMonths') ? $('expenseWarrantyMonths').value.trim() : '';
+    const warrantyMonths = hasWarranty && warrantyMonthsRaw ? Math.max(1, Math.round(Number(warrantyMonthsRaw) || 0)) : null;
+    let warrantyEnd = hasWarranty ? (($('expenseWarrantyEnd') && $('expenseWarrantyEnd').value) || '') : '';
+    const expenseDate = ($('expenseDate') && $('expenseDate').value) || todayISO();
+    if (hasWarranty && !warrantyEnd && warrantyMonths) {
+      warrantyEnd = addMonthsToISODate(expenseDate, warrantyMonths);
+    }
+    if (hasWarranty && !warrantyEnd) {
+      showToast('Garantie : indique une durée (mois) ou une date de fin.', 'error');
+      if ($('expenseWarrantyMonths')) $('expenseWarrantyMonths').focus();
+      return;
+    }
+
     if (currency === 'EUR') {
       amountCents = parseAmountToCents(rawAmount);
       originalAmountCents = amountCents;
@@ -1819,7 +1917,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if (eurCents != null && eurCents > 0) {
         amountCents = eurCents;
         const originalMajor = minorToMajor(originalAmountCents, currency);
-        fxRate = originalMajor / (eurCents / 100);
+        fxRate = (amountCents > 0) ? (originalMajor / (amountCents / 100)) : (rate || null);
       } else if (rate && rate > 0) {
         const originalMajor = minorToMajor(originalAmountCents, currency);
         amountCents = Math.round((originalMajor / rate) * 100);
@@ -1838,13 +1936,12 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
           return;
         }
       }
-      if ((amountCents === null || amountCents <= 0) && eurPending) {
-        amountCents = 0;
-        fxRate = null;
-        showToast("Dépense enregistrée avec EUR à confirmer (0 € provisoire). Pense à corriger le montant EUR plus tard.", 'warning', 3200);
-      } else if (amountCents === null || amountCents <= 0) {
-        showToast("Équivalent EUR invalide. Saisis un EUR estimé (ou coche « EUR à confirmer »).", 'error');
-        if ($('expenseAmountEur')) $('expenseAmountEur').focus(); return;
+      if (eurPending) {
+        if (amountCents == null || amountCents <= 0) amountCents = 0;
+      } else if (amountCents == null || amountCents <= 0) {
+        showToast("Équivalent EUR invalide. Saisis un montant EUR ou un taux.", 'error');
+        if ($('expenseAmountEur')) $('expenseAmountEur').focus();
+        return;
       }
     }
 
@@ -1869,9 +1966,10 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
     const payload = enrichExpense({
       id: id || uid('exp'),
-      date, amountCents, label, categoryId, domain, necessity, prestationId,
+      date: expenseDate, amountCents, label, categoryId, domain, necessity, prestationId,
       qty: qty, unit: qty ? unit : '', product, store, note,
-      currency, originalAmountCents, fxRate, paymentMethod, eurPending
+      currency, originalAmountCents, fxRate, paymentMethod, eurPending,
+      hasWarranty, warrantyMonths, warrantyEnd
     });
 
     if (id) {
@@ -1926,6 +2024,11 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if ($('expenseFxRate')) $('expenseFxRate').value = '';
     if ($('expensePaymentMethod')) $('expensePaymentMethod').value = '';
     if ($('expenseEurPending')) $('expenseEurPending').checked = false;
+    if ($('expenseHasWarranty')) $('expenseHasWarranty').checked = false;
+    if ($('expenseWarrantyMonths')) $('expenseWarrantyMonths').value = '';
+    if ($('expenseWarrantyEnd')) { $('expenseWarrantyEnd').value = ''; $('expenseWarrantyEnd').dataset.manual = ''; }
+    if ($('warrantyFields')) $('warrantyFields').style.display = 'none';
+    const wdet = $('warrantyDetails'); if (wdet) wdet.open = false;
 
     // sensible default category
     if (state.categories.length) $('expenseCategory').value = state.categories[0].id;
@@ -1977,8 +2080,15 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       $('expenseStore').value = e.store || '';
       $('expenseNote').value = e.note || '';
       if (e.qty || e.product || e.store) $('priceDetails').open = true;
+      // warranty
+      if ($('expenseHasWarranty')) $('expenseHasWarranty').checked = !!e.hasWarranty;
+      if ($('expenseWarrantyMonths')) $('expenseWarrantyMonths').value = e.warrantyMonths != null ? String(e.warrantyMonths) : '';
+      if ($('expenseWarrantyEnd')) $('expenseWarrantyEnd').value = e.warrantyEnd || '';
+      if ($('warrantyFields')) $('warrantyFields').style.display = e.hasWarranty ? '' : 'none';
+      if ($('warrantyDetails')) $('warrantyDetails').open = !!e.hasWarranty;
     }
     updateFxUi();
+    updateWarrantyUi();
     updatePriceRefPreview();
     openModal('expenseModal');
     setTimeout(() => $('expenseAmount').focus(), 80);
@@ -3144,6 +3254,14 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('expenseAmount').addEventListener('input', () => { updatePriceRefPreview(); if (getSelectedExpenseCurrency() !== 'EUR') updateFxUi(); });
     $('expenseQty').addEventListener('input', updatePriceRefPreview);
     $('expenseUnit').addEventListener('change', updatePriceRefPreview);
+    const hasW = $('expenseHasWarranty');
+    if (hasW) hasW.addEventListener('change', () => { const end=$('expenseWarrantyEnd'); if(end) end.dataset.manual=''; updateWarrantyUi(); });
+    const wMonths = $('expenseWarrantyMonths');
+    if (wMonths) wMonths.addEventListener('input', () => { const end=$('expenseWarrantyEnd'); if(end){ end.dataset.manual=''; } updateWarrantyUi(); });
+    const wEnd = $('expenseWarrantyEnd');
+    if (wEnd) wEnd.addEventListener('input', () => { wEnd.dataset.manual = wEnd.value ? '1' : ''; });
+    const expDate = $('expenseDate');
+    if (expDate) expDate.addEventListener('change', () => { const end=$('expenseWarrantyEnd'); if(end && !end.dataset.manual) updateWarrantyUi(); });
     const curSel = $('expenseCurrency');
     if (curSel) curSel.addEventListener('change', () => { ensureSuggestedFxRate(true); updateFxUi(); syncFxFromRate(); updatePriceRefPreview(); });
     const curOther = $('expenseCurrencyOther');
