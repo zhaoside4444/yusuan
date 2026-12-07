@@ -4,6 +4,7 @@
 
   // ---------- CONSTANTS ----------
   const STORAGE_KEY = 'yusuan_v1';
+  const SAFETY_BACKUP_KEY = 'yusuan_safety_backup_v1';
   const THRESHOLDS = { warn: 70, danger: 90, over: 100 };
   const NECESSITY = {
     indispensable: { label: 'Indispensable', class: 'indispensable' },
@@ -250,8 +251,13 @@ function updatePriceRefPreview() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       updateStorageInfo();
     } catch (e) {
-      showToast('Impossible de sauvegarder (stockage plein ?)', 'error');
       console.error(e);
+      const name = String((e && e.name) || '');
+      const msg = String((e && e.message) || e || '').toLowerCase();
+      const quota = name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || msg.includes('quota') || msg.includes('storage');
+      showToast(quota
+        ? 'Stockage local plein : sauvegarde impossible. Exporte une sauvegarde JSON puis supprime des données/photos.'
+        : 'Impossible de sauvegarder les données sur cet appareil.', 'error', { duration: 5000 });
     }
   }
 
@@ -584,6 +590,21 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     };
   }
 
+  // ---------- UI PREFS ----------
+  const UI_PREFS_KEY = 'yusuan_ui_prefs_v1';
+  function loadUiPrefs() {
+    try {
+      const raw = localStorage.getItem(UI_PREFS_KEY);
+      if (!raw) return {};
+      const p = JSON.parse(raw);
+      return (p && typeof p === 'object') ? p : {};
+    } catch { return {}; }
+  }
+  function saveUiPrefs() {
+    try { localStorage.setItem(UI_PREFS_KEY, JSON.stringify(uiPrefs)); } catch {}
+  }
+  let uiPrefs = loadUiPrefs();
+
   // ---------- STATE & DERIVED ----------
   let state = loadState();
   let currentMonth = monthKey(todayISO());
@@ -656,14 +677,31 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   const $ = (id) => document.getElementById(id);
   const qsa = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
 
-  function showToast(message, type = 'info') {
+  function showToast(message, type = 'info', opts = {}) {
     const container = $('toastContainer');
     const el = document.createElement('div');
     el.className = 'toast ' + (type === 'error' ? 'error' : type === 'success' ? 'success' : '');
-    el.textContent = message;
+    const msg = document.createElement('span');
+    msg.textContent = message;
+    el.appendChild(msg);
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      el.style.opacity = '0';
+      el.style.transform = 'translateY(6px)';
+      setTimeout(() => el.remove(), 220);
+    };
+    if (opts && opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-action';
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', () => { try { opts.onAction(); } finally { close(); } });
+      el.appendChild(btn);
+    }
     container.appendChild(el);
-    setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; }, 2600);
-    setTimeout(() => el.remove(), 3000);
+    setTimeout(close, opts && opts.duration ? opts.duration : (opts && opts.actionLabel ? 5000 : 3000));
   }
 
   function navigate(page, opts = {}) {
@@ -1060,17 +1098,61 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   }
 
   // ---------- EXPENSES PAGE ----------
+  function getExpenseFilters() {
+    return {
+      q: ($('expenseSearch') && $('expenseSearch').value) || '',
+      domain: ($('filterDomain') && $('filterDomain').value) || 'all',
+      necessity: ($('filterNecessity') && $('filterNecessity').value) || 'all',
+      cat: ($('filterCategory') && $('filterCategory').value) || 'all',
+      prest: ($('filterPrestation') && $('filterPrestation').value) || 'all',
+      sort: ($('expenseSort') && $('expenseSort').value) || 'date_desc',
+    };
+  }
+
+  function applySavedExpenseFilters() {
+    const f = (uiPrefs && uiPrefs.expenseFilters) || {};
+    if ($('expenseSearch') && typeof f.q === 'string') $('expenseSearch').value = f.q;
+    if ($('filterDomain') && f.domain) $('filterDomain').value = f.domain;
+    if ($('filterNecessity') && f.necessity) $('filterNecessity').value = f.necessity;
+    if ($('expenseSort') && f.sort) $('expenseSort').value = f.sort;
+    pendingExpenseFilterValues = { cat: f.cat || 'all', prest: f.prest || 'all' };
+  }
+  let pendingExpenseFilterValues = null;
+  function applyPendingExpenseFilterValues() {
+    if (!pendingExpenseFilterValues) return;
+    if ($('filterCategory') && pendingExpenseFilterValues.cat && Array.from($('filterCategory').options).some(o=>o.value===pendingExpenseFilterValues.cat)) $('filterCategory').value = pendingExpenseFilterValues.cat;
+    if ($('filterPrestation') && pendingExpenseFilterValues.prest && Array.from($('filterPrestation').options).some(o=>o.value===pendingExpenseFilterValues.prest)) $('filterPrestation').value = pendingExpenseFilterValues.prest;
+    pendingExpenseFilterValues = null;
+  }
+
+  function persistExpenseFilters() {
+    uiPrefs = uiPrefs || {};
+    uiPrefs.expenseFilters = getExpenseFilters();
+    saveUiPrefs();
+  }
+
+  function sortExpenses(items, sortKey) {
+    const arr = items.slice();
+    const byDateDesc = (a,b) => (b.date || '').localeCompare(a.date || '') || String(b.id||'').localeCompare(String(a.id||''));
+    const byDateAsc = (a,b) => (a.date || '').localeCompare(b.date || '') || String(a.id||'').localeCompare(String(b.id||''));
+    const byAmountDesc = (a,b) => (Number(b.amountCents)||0) - (Number(a.amountCents)||0) || byDateDesc(a,b);
+    const byAmountAsc = (a,b) => (Number(a.amountCents)||0) - (Number(b.amountCents)||0) || byDateDesc(a,b);
+    const byCategory = (a,b) => getCategory(a.categoryId).name.localeCompare(getCategory(b.categoryId).name,'fr') || byDateDesc(a,b);
+    if (sortKey === 'date_asc') arr.sort(byDateAsc);
+    else if (sortKey === 'amount_desc') arr.sort(byAmountDesc);
+    else if (sortKey === 'amount_asc') arr.sort(byAmountAsc);
+    else if (sortKey === 'category') arr.sort(byCategory);
+    else arr.sort(byDateDesc);
+    return arr;
+  }
+
   function renderExpenses() {
     const container = $('expensesList');
-    const q = normalizeName($('expenseSearch').value || '');
-    const domain = $('filterDomain').value;
-    const necessity = $('filterNecessity').value;
-    const cat = $('filterCategory').value;
-    const prest = $('filterPrestation').value;
+    const f = getExpenseFilters();
+    const q = normalizeName(f.q || '');
 
-    let items = state.expenses.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.id.localeCompare(a.id));
-    // default to current month? No, show all but month filter is on home; better show current month by default via a simple rule: keep all, but summary reflects filtered. 
-    // Actually user expects to see expenses; let's filter to current month by default when no other filters? We'll add month context via global currentMonth in summary but list shows current month unless search/filters pick others.
+    let items = state.expenses.slice();
+    // show current month by default (existing behavior)
     items = items.filter(e => monthKey(e.date) === currentMonth);
 
     if (q) {
@@ -1079,23 +1161,24 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         return hay.normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(q);
       });
     }
-    if (domain !== 'all') items = items.filter(e => e.domain === domain);
-    if (necessity !== 'all') items = items.filter(e => e.necessity === necessity);
-    if (cat !== 'all') items = items.filter(e => e.categoryId === cat);
-    if (prest !== 'all') {
-      if (prest === '_none') items = items.filter(e => !e.prestationId);
-      else items = items.filter(e => e.prestationId === prest);
+    if (f.domain !== 'all') items = items.filter(e => e.domain === f.domain);
+    if (f.necessity !== 'all') items = items.filter(e => e.necessity === f.necessity);
+    if (f.cat !== 'all') items = items.filter(e => e.categoryId === f.cat);
+    if (f.prest !== 'all') {
+      if (f.prest === '_none') items = items.filter(e => !e.prestationId);
+      else items = items.filter(e => e.prestationId === f.prest);
     }
+    items = sortExpenses(items, f.sort);
 
     const total = sumCents(items);
     const disp = sumCents(items.filter(e => e.necessity === 'dispensable'));
     $('expenseSummary').innerHTML = `
       <span><strong>${items.length}</strong> dépense(s)</span>
-      <span class="sep">•</span>
+      <span class="sep">·</span>
       <span>Total : <strong>${formatEUR(total)}</strong></span>
-      <span class="sep">•</span>
+      <span class="sep">·</span>
       <span>Dont dispensable : <strong style="color:#c44f3a">${formatEUR(disp)}</strong></span>
-      <span class="sep">•</span>
+      <span class="sep">·</span>
       <span class="muted">Mois : ${escapeHTML(monthLabelFR(currentMonth))}</span>
     `;
 
@@ -1210,6 +1293,49 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     }
   }
 
+  function recurringGeneratedForMonth(r, ym) {
+    if (!r || !r.id) return false;
+    return state.expenses.some(e => e.recurringId === r.id && monthKey(e.date) === ym);
+  }
+
+  function generateRecurringExpense(id) {
+    const r = state.recurring.find(x => x.id === id);
+    if (!r) return;
+    if (r.endDate && r.endDate < todayISO()) { showToast('Cet abonnement/crédit est terminé.', 'error'); return; }
+    if (recurringGeneratedForMonth(r, currentMonth)) { showToast('Dépense déjà générée pour ce mois.', 'error'); return; }
+    const day = Math.min(28, Math.max(1, Number(r.dayOfMonth) || 1));
+    const date = currentMonth + '-' + String(day).padStart(2, '0');
+    const payload = enrichExpense({
+      id: uid('exp'),
+      date,
+      amountCents: Number(r.amountCents) || 0,
+      label: r.label || 'Échéance',
+      categoryId: r.categoryId || 'cat_divers',
+      necessity: r.necessity || 'besoin',
+      domain: r.domain || 'PERSO',
+      prestationId: '',
+      qty: null,
+      unit: '',
+      product: '',
+      store: '',
+      note: r.note || '',
+      recurringId: r.id
+    });
+    state.expenses.push(payload);
+    saveState();
+    render();
+    showToast(`Dépense générée : ${payload.label} (${formatEUR(payload.amountCents)}).`, 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        state.expenses = state.expenses.filter(e => e.id !== payload.id);
+        saveState();
+        render();
+        showToast('Génération annulée.', 'success');
+      }
+    });
+  }
+
   function renderRecurring() {
     const container = $('recurringList');
     if (!container) return;
@@ -1230,6 +1356,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         return `Échéance: ${String(day).padStart(2,'0')}/${ym.slice(5,7)}`;
       })();
       const active = r.active === false ? '<span class="pill muted">Inactif</span>' : '<span class="pill good">Actif</span>';
+      const generated = recurringGeneratedForMonth(r, currentMonth);
       return `<div class="recurring-item">
         <div class="recurring-main">
           <div class="recurring-name">${escapeHTML(r.label || 'Sans nom')}</div>
@@ -1238,11 +1365,15 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         <div class="recurring-amount">${formatEUR(r.amountCents || 0)}</div>
         <div class="recurring-actions">
           ${active}
+          ${generated
+            ? '<span class="pill muted">Généré ce mois</span>'
+            : `<button class="icon-btn tiny" data-generate-recurring="${r.id}" title="Générer la dépense de ce mois" aria-label="Générer la dépense">＋</button>`}
           <button class="icon-btn tiny" data-edit-recurring="${r.id}" title="Modifier" aria-label="Modifier">✎</button>
         </div>
       </div>`;
     }).join('');
     container.querySelectorAll('[data-edit-recurring]').forEach(btn => btn.addEventListener('click', () => openRecurringModal(btn.dataset.editRecurring)));
+    container.querySelectorAll('[data-generate-recurring]').forEach(btn => btn.addEventListener('click', () => generateRecurringExpense(btn.dataset.generateRecurring)));
   }
 
   function renderBudget() {
@@ -1501,13 +1632,25 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   function deleteShoppingListById(id) {
     const l = getShoppingListById(id);
     if (!l) return;
-    if (!confirm(`Supprimer la liste « ${l.name} » ?`)) return;
+    const snapshot = JSON.parse(JSON.stringify(l));
+    const previousCurrent = currentShoppingListId;
     state.shoppingLists = state.shoppingLists.filter(x => x.id !== id);
     if (currentShoppingListId === id) currentShoppingListId = (state.shoppingLists[0] && state.shoppingLists[0].id) || null;
     saveState();
     closeModal('shoppingListModal');
     render();
-    showToast('Liste supprimée.');
+    showToast(`Liste « ${snapshot.name} » supprimée.`, 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.shoppingLists.some(x => x.id === snapshot.id)) return;
+        state.shoppingLists.push(snapshot);
+        currentShoppingListId = snapshot.id || previousCurrent;
+        saveState();
+        render();
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   function addShoppingItemFromBar() {
@@ -1568,9 +1711,25 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   }
   function deleteShoppingItem(listId, itemId) {
     const list = getShoppingListById(listId); if (!list) return;
-    list.items = (list.items || []).filter(x => x.id !== itemId);
+    const idx = (list.items || []).findIndex(it => it.id === itemId);
+    if (idx < 0) return;
+    const snapshot = JSON.parse(JSON.stringify(list.items[idx]));
+    list.items = (list.items || []).filter(it => it.id !== itemId);
     saveState(); render();
+    showToast('Article supprimé.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        const l = getShoppingListById(listId); if (!l) return;
+        if ((l.items || []).some(it => it.id === snapshot.id)) return;
+        l.items = l.items || [];
+        const insertAt = Math.min(idx, l.items.length);
+        l.items.splice(insertAt, 0, snapshot);
+        saveState(); render();
+      }
+    });
   }
+
   function editShoppingItemPrompt(listId, itemId) {
     const list = getShoppingListById(listId); if (!list) return;
     const it = (list.items || []).find(x => x.id === itemId); if (!it) return;
@@ -1657,6 +1816,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       recCat.innerHTML = options;
       if (prevRec && state.categories.some(c => c.id === prevRec)) recCat.value = prevRec;
     }
+    applyPendingExpenseFilterValues();
   }
 
   function renderPrestationSelects() {
@@ -1679,8 +1839,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       shopSel.innerHTML = `<option value="">— Aucune —</option>` + options;
       if ([...shopSel.options].some(o => o.value === prevS)) shopSel.value = prevS;
     }
+      applyPendingExpenseFilterValues();
   }
-
   function getKnownProductNames() {
     const map = new Map();
     const add = (name) => {
@@ -1964,12 +2124,17 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if (qty && !unit) { showToast("Choisis une unité pour la quantité.", 'error'); return; }
     }
 
+    const existingExpense = id ? state.expenses.find(x => x.id === id) : null;
     const payload = enrichExpense({
       id: id || uid('exp'),
       date: expenseDate, amountCents, label, categoryId, domain, necessity, prestationId,
       qty: qty, unit: qty ? unit : '', product, store, note,
       currency, originalAmountCents, fxRate, paymentMethod, eurPending,
-      hasWarranty, warrantyMonths, warrantyEnd
+      hasWarranty, warrantyMonths, warrantyEnd,
+      recurringId: existingExpense ? (existingExpense.recurringId || '') : '',
+      recurringType: existingExpense ? (existingExpense.recurringType || '') : '',
+      periodStart: existingExpense ? (existingExpense.periodStart || '') : '',
+      periodEnd: existingExpense ? (existingExpense.periodEnd || '') : ''
     });
 
     if (id) {
@@ -1995,16 +2160,36 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (!id) return;
     const exp = state.expenses.find(x => x.id === id);
     if (!exp) return;
-    if (!confirm(`Supprimer la dépense « ${exp.label} » (${formatEUR(exp.amountCents)}) ?`)) return;
+    const idx = state.expenses.findIndex(x => x.id === id);
+    const snapshot = JSON.parse(JSON.stringify(exp));
     state.expenses = state.expenses.filter(x => x.id !== id);
     saveState();
     closeModal('expenseModal');
     render();
-    showToast('Dépense supprimée.');
+    showToast('Dépense supprimée.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.expenses.some(x => x.id === snapshot.id)) return;
+        const insertAt = idx >= 0 ? Math.min(idx, state.expenses.length) : state.expenses.length;
+        state.expenses.splice(insertAt, 0, snapshot);
+        saveState();
+        render();
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   // ---------- EXPENSE MODAL ----------
-  function openExpenseModal(expenseId = null) {
+  function duplicateCurrentExpense() {
+    const id = ($('expenseId') && $('expenseId').value.trim()) || '';
+    if (!id) return;
+    const src = state.expenses.find(x => x.id === id);
+    if (!src) return;
+    openExpenseModal(id, { duplicate: true });
+  }
+
+  function openExpenseModal(expenseId = null, opts = {}) {
     renderCategorySelects();
     renderPrestationSelects();
     renderDatalists();
@@ -2013,6 +2198,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('expenseId').value = '';
     $('expenseModalTitle').textContent = 'Nouvelle dépense';
     $('btnDeleteExpense').style.display = 'none';
+    const dupBtn = $('btnDuplicateExpense'); if (dupBtn) dupBtn.style.display = 'none';
     $('expenseDate').value = todayISO();
     $('expenseDomain').value = 'PERSO';
     $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
@@ -2048,9 +2234,11 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (expenseId) {
       const e = state.expenses.find(x => x.id === expenseId);
       if (!e) return;
-      $('expenseModalTitle').textContent = 'Modifier la dépense';
-      $('btnDeleteExpense').style.display = '';
-      $('expenseId').value = e.id;
+      const isDuplicate = !!opts.duplicate;
+      $('expenseModalTitle').textContent = isDuplicate ? 'Dupliquer la dépense' : 'Modifier la dépense';
+      $('btnDeleteExpense').style.display = isDuplicate ? 'none' : '';
+      const dupBtn2 = $('btnDuplicateExpense'); if (dupBtn2) dupBtn2.style.display = isDuplicate ? 'none' : '';
+      $('expenseId').value = isDuplicate ? '' : e.id;
       const cur = normalizeCurrency(e.currency || 'EUR');
       if ($('expenseCurrency')) {
         const hasOption = Array.from($('expenseCurrency').options).some(o => o.value === cur);
@@ -2068,7 +2256,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       }
       if ($('expensePaymentMethod')) $('expensePaymentMethod').value = e.paymentMethod || '';
       if ($('expenseEurPending')) $('expenseEurPending').checked = !!e.eurPending;
-      $('expenseDate').value = e.date || todayISO();
+      $('expenseDate').value = isDuplicate ? todayISO() : (e.date || todayISO());
       $('expenseLabel').value = e.label || '';
       $('expenseCategory').value = e.categoryId;
       $('expenseDomain').value = e.domain || 'PERSO';
@@ -2161,18 +2349,27 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (!id) return;
     const p = state.prestations.find(x => x.id === id);
     if (!p) return;
-    const linked = expensesForPrestation(id).length;
-    const msg = linked > 0
-      ? `Supprimer « ${p.name} » ? Les ${linked} dépense(s) liées resteront mais ne seront plus rattachées à cette prestation.`
-      : `Supprimer la prestation « ${p.name} » ?`;
-    if (!confirm(msg)) return;
+    const snapshot = JSON.parse(JSON.stringify(p));
+    const relinked = state.expenses.filter(e => e.prestationId === id).map(e => e.id);
     state.prestations = state.prestations.filter(x => x.id !== id);
     state.expenses = state.expenses.map(e => e.prestationId === id ? { ...e, prestationId: '' } : e);
     saveState();
     closeModal('prestationModal');
     closeModal('prestationDetailModal');
     render();
-    showToast('Prestation supprimée.');
+    showToast(`Prestation « ${snapshot.name} » supprimée.`, 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.prestations.some(x => x.id === snapshot.id)) return;
+        state.prestations.push(snapshot);
+        const relinkSet = new Set(relinked);
+        state.expenses = state.expenses.map(e => (relinkSet.has(e.id) && !e.prestationId) ? { ...e, prestationId: snapshot.id } : e);
+        saveState();
+        render();
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   // ---------- PRESTATION DETAIL ----------
@@ -2319,12 +2516,24 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   function deleteEnvelope() {
     const id = $('envelopeId').value.trim();
     if (!id) return;
-    if (!confirm('Supprimer cette enveloppe ?')) return;
+    const env = state.envelopes.find(x => x.id === id);
+    if (!env) return;
+    const snapshot = JSON.parse(JSON.stringify(env));
     state.envelopes = state.envelopes.filter(x => x.id !== id);
     saveState();
     closeModal('envelopeModal');
     render();
-    showToast('Enveloppe supprimée.');
+    showToast('Enveloppe supprimée.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.envelopes.some(x => x.id === snapshot.id)) return;
+        state.envelopes.push(snapshot);
+        saveState();
+        render();
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   // ---------- PRICE OBSERVATIONS ----------
@@ -2416,15 +2625,24 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (!id) return;
     const e = state.expenses.find(x => x.id === id && isPriceObservation(x));
     if (!e) return;
-    if (!confirm(`Supprimer ce relevé de prix pour « ${e.product} » ?`)) return;
+    const idx = state.expenses.findIndex(x => x.id === id);
+    const snapshot = JSON.parse(JSON.stringify(e));
     state.expenses = state.expenses.filter(x => x.id !== id);
     saveState();
     closeModal('priceObsModal');
     render();
-    showToast('Relevé supprimé.');
+    showToast('Relevé supprimé.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.expenses.some(x => x.id === snapshot.id)) return;
+        const insertAt = idx >= 0 ? Math.min(idx, state.expenses.length) : state.expenses.length;
+        state.expenses.splice(insertAt, 0, snapshot);
+        saveState(); render();
+      }
+    });
   }
 
-  // ---------- RECURRING / CREDITS ----------
   function openRecurringModal(recurringId = null) {
     renderCategorySelects();
     const form = $('recurringForm');
@@ -2514,12 +2732,22 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (!id) return;
     const r = state.recurring.find(x => x.id === id);
     if (!r) return;
-    if (!confirm('Supprimer « ' + (r.label || 'cet élément') + ' » ?')) return;
+    const snapshot = JSON.parse(JSON.stringify(r));
     state.recurring = state.recurring.filter(x => x.id !== id);
     saveState();
     closeModal('recurringModal');
     render();
-    showToast('Élément supprimé.');
+    showToast('Élément supprimé.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        if (state.recurring.some(x => x.id === snapshot.id)) return;
+        state.recurring.push(snapshot);
+        saveState();
+        render();
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   function saveMonthBudgetOnly() {
@@ -2599,6 +2827,13 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       : "Aucune clé enregistrée. Le scan ticket sera désactivé, le reste de l'app fonctionne.";
   }
 
+  function formatDateTimeFR(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleString('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
+  }
+
   function updateStorageInfo() {
     const el = $('storageInfo');
     if (!el) return;
@@ -2606,13 +2841,23 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const kb = (new Blob([raw]).size / 1024).toFixed(1);
     const nExp = state.expenses.length;
     const nPrs = state.prestations.length;
-    el.textContent = `Stockage local : ${kb} Ko · ${nExp} dépense(s) · ${nPrs} prestation(s). Données conservées sur cet appareil uniquement.`;
+    const lastBackupIso = state.settings && state.settings.lastBackupAt ? state.settings.lastBackupAt : '';
+    const lastBackup = lastBackupIso ? formatDateTimeFR(lastBackupIso) : '';
+    let backupTxt = lastBackup ? `Dernière sauvegarde JSON : ${lastBackup}.` : 'Dernière sauvegarde JSON : aucune (recommandé).';
+    if (lastBackupIso) {
+      const days = Math.floor((Date.now() - new Date(lastBackupIso).getTime()) / 86400000);
+      if (isFinite(days) && days >= 30) backupTxt = `Dernière sauvegarde JSON : ${lastBackup} (ancienne, pensez à exporter).`;
+    }
+    el.textContent = `Stockage local : ${kb} Ko · ${nExp} dépense(s) · ${nPrs} prestation(s). ${backupTxt} Données conservées sur cet appareil uniquement.`;
   }
 
   async function exportJSON() {
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     try {
       await downloadBlob(blob, `yusuan-sauvegarde-${todayISO()}.json`);
+      state.settings = state.settings || {};
+      state.settings.lastBackupAt = new Date().toISOString();
+      saveState();
       showToast('Sauvegarde JSON exportée.', 'success');
     } catch (err) {
       console.error(err);
@@ -2620,8 +2865,62 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     }
   }
 
+  function writeSafetyBackup(reason) {
+    try {
+      const payload = { at: new Date().toISOString(), reason: reason || '', state };
+      localStorage.setItem(SAFETY_BACKUP_KEY, JSON.stringify(payload));
+      return payload;
+    } catch (e) {
+      console.warn('Yusuan: safety backup failed', e);
+      return null;
+    }
+  }
+
+  function readSafetyBackup() {
+    try {
+      const raw = localStorage.getItem(SAFETY_BACKUP_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      if (!p || !p.state || !Array.isArray(p.state.expenses)) return null;
+      return p;
+    } catch { return null; }
+  }
+
+  function restoreSafetyBackup() {
+    const p = readSafetyBackup();
+    if (!p) { showToast('Aucune sauvegarde de sécurité disponible.', 'error'); return; }
+    if (!confirm(`Restaurer la sauvegarde de sécurité du ${formatDateTimeFR(p.at)} ? Les données actuelles seront remplacées.`)) return;
+    writeSafetyBackup('restauration');
+    state = migrateState(p.state);
+    saveState();
+    closeAllModals();
+    currentMonth = monthKey(todayISO());
+    render();
+    showToast('Sauvegarde de sécurité restaurée.', 'success');
+  }
+
+  function mergeImportedState(imported) {
+    const incoming = migrateState(imported);
+    const counts = { categories: 0, prestations: 0, expenses: 0, envelopes: 0, recurring: 0, shoppingLists: 0, fxExchanges: 0 };
+    for (const key of Object.keys(counts)) {
+      const existing = new Set((state[key] || []).map(x => x && x.id).filter(Boolean));
+      const toAdd = [];
+      for (const item of (incoming[key] || [])) {
+        if (!item || !item.id || existing.has(item.id)) continue;
+        toAdd.push(item);
+        existing.add(item.id);
+      }
+      if (toAdd.length) {
+        state[key] = (state[key] || []).concat(toAdd);
+        counts[key] = toAdd.length;
+      }
+    }
+    return counts;
+  }
+
   function importJSON(file) {
     if (!file) return;
+    const merge = !!($('importMergeMode') && $('importMergeMode').checked);
     const reader = new FileReader();
     reader.onload = () => {
       try {
@@ -2629,12 +2928,35 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         if (!parsed || !Array.isArray(parsed.expenses) || !Array.isArray(parsed.categories)) {
           throw new Error('Format invalide');
         }
+        if (merge) {
+          const counts = mergeImportedState(parsed);
+          saveState();
+          closeAllModals();
+          render();
+          const total = Object.values(counts).reduce((a, b) => a + b, 0);
+          showToast(total > 0
+            ? `Fusion terminée : ${total} nouvel élément(s) ajouté(s).`
+            : 'Fusion terminée : aucun nouvel élément.', 'success');
+          return;
+        }
         if (!confirm('Importer cette sauvegarde ? Les données actuelles seront remplacées.')) return;
+        const previous = JSON.parse(JSON.stringify(state));
+        writeSafetyBackup('import');
         state = migrateState(parsed);
         saveState();
         closeAllModals();
+        currentMonth = monthKey(todayISO());
         render();
-        showToast('Sauvegarde importée.', 'success');
+        showToast('Sauvegarde importée.', 'success', {
+          actionLabel: 'Annuler',
+          duration: 6000,
+          onAction: () => {
+            state = migrateState(previous);
+            saveState();
+            render();
+            showToast('Import annulé.', 'success');
+          }
+        });
       } catch (err) {
         console.error(err);
         showToast('Fichier de sauvegarde invalide.', 'error');
@@ -2732,12 +3054,23 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
   function resetDemoData() {
     if (!confirm('Réinitialiser toutes les données et recharger les exemples de démonstration ?')) return;
+    const previous = JSON.parse(JSON.stringify(state));
+    writeSafetyBackup('reset');
     state = seedState();
     saveState();
     closeAllModals();
     currentMonth = monthKey(todayISO());
     render();
-    showToast('Données de démonstration réinitialisées.', 'success');
+    showToast('Données de démonstration réinitialisées.', 'success', {
+      actionLabel: 'Annuler',
+      duration: 6000,
+      onAction: () => {
+        state = migrateState(previous);
+        saveState();
+        render();
+        showToast('Réinitialisation annulée.', 'success');
+      }
+    });
   }
 
   // ---------- OCR TICKET (optional, network required) ----------
@@ -3153,6 +3486,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('btnExportJson').addEventListener('click', exportJSON);
     $('btnExportCsvSettings').addEventListener('click', exportCSV);
     $('btnResetData').addEventListener('click', resetDemoData);
+    const btnRestoreSafety = $('btnRestoreSafety');
+    if (btnRestoreSafety) btnRestoreSafety.addEventListener('click', restoreSafetyBackup);
     $('importJsonInput').addEventListener('change', (e) => { importJSON(e.target.files[0]); e.target.value = ''; });
 
     // prestation page
@@ -3167,9 +3502,13 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     });
 
     // expenses page
+    applySavedExpenseFilters();
     $('btnNewExpense').addEventListener('click', () => openExpenseModal());
-    $('expenseSearch').addEventListener('input', debounce(renderExpenses, 180));
-    ['filterDomain','filterNecessity','filterCategory','filterPrestation'].forEach(id => $(id).addEventListener('change', renderExpenses));
+    $('expenseSearch').addEventListener('input', debounce(() => { persistExpenseFilters(); renderExpenses(); }, 180));
+    ['filterDomain','filterNecessity','filterCategory','filterPrestation','expenseSort'].forEach(id => {
+      const el = $(id); if (!el) return;
+      el.addEventListener('change', () => { persistExpenseFilters(); renderExpenses(); });
+    });
 
     // budget page
     $('btnNewEnvelope').addEventListener('click', () => openEnvelopeModal());
@@ -3228,12 +3567,12 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('anaGroup').addEventListener('change', renderAnalysis);
     $('anaDomain').addEventListener('change', renderAnalysis);
 
-    $('priceProduct').addEventListener('change', () => { priceState.product = $('priceProduct').value; renderPriceAnalysis(); });
-    $('priceStore').addEventListener('change', renderPriceAnalysis);
-    $('pricePreset').addEventListener('change', () => { const v = $('pricePreset').value; if (v !== 'custom') { setPricePreset(v); } else { priceState.preset='custom'; } renderPriceAnalysis(); });
-    $('priceFrom').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.from=$('priceFrom').value; renderPriceAnalysis(); });
-    $('priceTo').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.to=$('priceTo').value; renderPriceAnalysis(); });
-    $('priceProjection').addEventListener('change', renderPriceAnalysis);
+    $('priceProduct').addEventListener('change', () => { priceState.product = $('priceProduct').value; persistPriceFilters(); renderPriceAnalysis(); });
+    $('priceStore').addEventListener('change', () => { persistPriceFilters(); renderPriceAnalysis(); });
+    $('pricePreset').addEventListener('change', () => { const v = $('pricePreset').value; if (v !== 'custom') { setPricePreset(v); } else { priceState.preset='custom'; } persistPriceFilters(); renderPriceAnalysis(); });
+    $('priceFrom').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.from=$('priceFrom').value; persistPriceFilters(); renderPriceAnalysis(); });
+    $('priceTo').addEventListener('change', () => { $('pricePreset').value='custom'; priceState.preset='custom'; priceState.to=$('priceTo').value; persistPriceFilters(); renderPriceAnalysis(); });
+    $('priceProjection').addEventListener('change', () => { persistPriceFilters(); renderPriceAnalysis(); });
 
     // modals close
     qsa('[data-close]').forEach(btn => btn.addEventListener('click', () => closeModal(btn.dataset.close)));
@@ -3250,6 +3589,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     // forms
     $('expenseForm').addEventListener('submit', saveExpenseFromForm);
     $('btnDeleteExpense').addEventListener('click', deleteExpense);
+    const dupExp = $('btnDuplicateExpense');
+    if (dupExp) dupExp.addEventListener('click', duplicateCurrentExpense);
     $('expenseCategory').addEventListener('change', onCategoryChange);
     $('expenseAmount').addEventListener('input', () => { updatePriceRefPreview(); if (getSelectedExpenseCurrency() !== 'EUR') updateFxUi(); });
     $('expenseQty').addEventListener('input', updatePriceRefPreview);
@@ -3504,6 +3845,29 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if ($('priceTo')) $('priceTo').value = to;
   }
 
+  function persistPriceFilters() {
+    uiPrefs = uiPrefs || {};
+    uiPrefs.priceFilters = {
+      product: $('priceProduct') ? $('priceProduct').value : (priceState.product || ''),
+      store: $('priceStore') ? $('priceStore').value : 'all',
+      preset: $('pricePreset') ? $('pricePreset').value : '12m',
+      from: $('priceFrom') ? $('priceFrom').value : '',
+      to: $('priceTo') ? $('priceTo').value : '',
+      projection: $('priceProjection') ? $('priceProjection').value : '30',
+    };
+    saveUiPrefs();
+  }
+
+  function applySavedPriceFilters() {
+    const f = (uiPrefs && uiPrefs.priceFilters) || {};
+    if (f.preset && $('pricePreset')) $('pricePreset').value = f.preset;
+    if (f.from && $('priceFrom')) $('priceFrom').value = f.from;
+    if (f.to && $('priceTo')) $('priceTo').value = f.to;
+    if (f.projection && $('priceProjection')) $('priceProjection').value = f.projection;
+    if (f.product) priceState.product = f.product;
+    if (f.store) priceState.store = f.store;
+  }
+
   function renderPriceProductSelect() {
     const sel = $('priceProduct');
     if (!sel) return;
@@ -3520,7 +3884,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   function renderPriceStoreSelect(items) {
     const sel = $('priceStore');
     if (!sel) return;
-    const prev = sel.value || 'all';
+    const prev = sel.value || ((uiPrefs && uiPrefs.priceFilters && uiPrefs.priceFilters.store) || 'all');
     const stores = [...new Set(items.map(e => (e.store || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr'));
     sel.innerHTML = '<option value="all">Toutes</option>' + stores.map(s => `<option value="${escapeHTML(s)}">${escapeHTML(s)}</option>`).join('');
     if ([...sel.options].some(o => o.value === prev)) sel.value = prev;
@@ -3578,7 +3942,10 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       $('priceLast').textContent = '—'; $('priceLastMeta').textContent = 'Aucun relevé sur la période';
       $('priceChange').textContent = '—'; $('priceChangeMeta').textContent = '';
       $('priceMinMax').textContent = '—'; $('priceMinMaxMeta').textContent = '';
+      $('priceBestStore').textContent = '—'; $('priceBestStoreMeta').textContent = '';
       $('priceProjValue').textContent = '—'; $('priceProjMeta').textContent = 'Estimation linéaire (indicative)';
+      const alertEl = $('priceStoreAlert');
+      if (alertEl) { alertEl.textContent = ''; alertEl.style.color = ''; }
       $('priceLineChart').innerHTML = '<div class="chart-empty">Ajoute des dépenses avec produit + quantité pour voir l’évolution des prix.</div>';
       $('priceTableBody').innerHTML = '<tr><td colspan="6" class="muted">Aucune donnée.</td></tr>';
       return;
@@ -3605,6 +3972,49 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const max = Math.max(...items.map(e => e.refPrice));
     $('priceMinMax').textContent = formatNumberFR(min, min < 1 ? 3 : 2) + ' / ' + formatNumberFR(max, max < 1 ? 3 : 2);
     $('priceMinMaxMeta').textContent = '€/' + refUnit + ' sur la période';
+
+    // cheapest store + alert vs average
+    const overallAvg = items.reduce((a, e) => a + e.refPrice, 0) / items.length;
+    const byStore = new Map();
+    for (const e of items) {
+      const store = (e.store || '').trim();
+      if (!store) continue;
+      if (!byStore.has(store)) byStore.set(store, { store, sum: 0, n: 0 });
+      const g = byStore.get(store);
+      g.sum += e.refPrice;
+      g.n++;
+    }
+    const groups = Array.from(byStore.values())
+      .map(g => ({ ...g, avg: g.sum / g.n }))
+      .sort((a, b) => a.avg - b.avg);
+    const bestEl = $('priceBestStore');
+    const bestMeta = $('priceBestStoreMeta');
+    if (bestEl && bestMeta) {
+      if (groups.length) {
+        const best = groups[0];
+        const diffPct = overallAvg > 0 ? ((best.avg - overallAvg) / overallAvg) * 100 : 0;
+        bestEl.textContent = best.store;
+        bestMeta.textContent = `${formatNumberFR(best.avg, best.avg < 1 ? 3 : 2)} €/${refUnit} · ${best.n} relevé(s)`
+          + (groups.length > 1 ? ` · ${diffPct >= 0 ? '+' : ''}${formatNumberFR(diffPct, 1)} % vs moyenne` : '');
+      } else {
+        bestEl.textContent = '—';
+        bestMeta.textContent = 'Renseigne l’enseigne pour comparer.';
+      }
+    }
+    const alertEl = $('priceStoreAlert');
+    if (alertEl) {
+      const lastPct = overallAvg > 0 ? ((last.refPrice - overallAvg) / overallAvg) * 100 : 0;
+      if (items.length >= 2 && lastPct > 5) {
+        alertEl.innerHTML = `Dernier prix <strong>${formatNumberFR(lastPct, 1)} % au-dessus</strong> de la moyenne (${formatNumberFR(overallAvg, overallAvg < 1 ? 3 : 2)} €/${escapeHTML(refUnit)}).`;
+        alertEl.style.color = 'var(--danger)';
+      } else if (groups.length > 1) {
+        alertEl.innerHTML = `Moins cher : <strong>${escapeHTML(groups[0].store)}</strong> (${formatNumberFR(groups[0].avg, groups[0].avg < 1 ? 3 : 2)} €/${escapeHTML(refUnit)} sur ${groups[0].n} relevé(s)).`;
+        alertEl.style.color = '';
+      } else {
+        alertEl.textContent = '';
+        alertEl.style.color = '';
+      }
+    }
 
     // regression / projection
     const t0 = new Date(first.date + 'T00:00:00').getTime();
@@ -3721,11 +4131,18 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     bindEvents();
     bindNativeNavigation();
     setAnaPreset('6m');
-    setPricePreset('12m');
+    applySavedPriceFilters();
+    if (!(uiPrefs && uiPrefs.priceFilters && uiPrefs.priceFilters.preset === 'custom')) {
+      setPricePreset((uiPrefs && uiPrefs.priceFilters && uiPrefs.priceFilters.preset) || '12m');
+    } else {
+      setPricePreset('custom');
+      if ($('priceFrom') && uiPrefs.priceFilters.from) $('priceFrom').value = uiPrefs.priceFilters.from;
+      if ($('priceTo') && uiPrefs.priceFilters.to) $('priceTo').value = uiPrefs.priceFilters.to;
+    }
     // initial navigation state (no history)
     navigate('home', { push: false, scroll: false });
     // Register service worker? No, file:// breaks it; skip.
-    console.log('Yusuan 预算 ready', { expenses: state.expenses.length, prestations: state.prestations.length });
+    console.log('Yusuan ready', { expenses: state.expenses.length, prestations: state.prestations.length });
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -252,6 +252,13 @@
           </select>
           <select class="input" id="filterCategory"></select>
           <select class="input" id="filterPrestation"></select>
+          <select class="input" id="expenseSort">
+            <option value="date_desc">Tri : date (récent)</option>
+            <option value="date_asc">Tri : date (ancien)</option>
+            <option value="amount_desc">Tri : montant (↓)</option>
+            <option value="amount_asc">Tri : montant (↑)</option>
+            <option value="category">Tri : catégorie</option>
+          </select>
         </div>
         <div class="summary-strip" id="expenseSummary"></div>
         <div id="expensesList" class="expense-list"></div>
@@ -510,6 +517,11 @@
               <div class="kpi-meta" id="priceMinMaxMeta"></div>
             </div>
             <div class="kpi-card">
+              <div class="kpi-label">Meilleur magasin</div>
+              <div class="kpi-value" id="priceBestStore">—</div>
+              <div class="kpi-meta" id="priceBestStoreMeta"></div>
+            </div>
+            <div class="kpi-card">
               <div class="kpi-label">Projection</div>
               <div class="kpi-value" id="priceProjValue">—</div>
               <div class="kpi-meta" id="priceProjMeta">Estimation linéaire (indicative)</div>
@@ -537,6 +549,7 @@
               <tbody id="priceTableBody"></tbody>
             </table>
           </div>
+          <p class="muted small" id="priceStoreAlert" style="margin-top:10px"></p>
           <p class="muted small" style="margin-top:12px">La projection est une estimation simple basée sur la tendance linéaire des relevés observés. Les prix réels (surtout légumes) peuvent varier selon saison, météo, offre et enseigne.</p>
         </div>
       </section>
@@ -854,7 +867,10 @@
         </details>
 
         <div class="form-actions">
-          <button type="button" class="btn danger ghost" id="btnDeleteExpense" style="display:none">Supprimer</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn danger ghost" id="btnDeleteExpense" style="display:none">Supprimer</button>
+            <button type="button" class="btn ghost" id="btnDuplicateExpense" style="display:none">Dupliquer</button>
+          </div>
           <div class="form-actions-right">
             <button type="button" class="btn ghost" data-close="expenseModal">Annuler</button>
             <button type="submit" class="btn primary">Enregistrer</button>
@@ -1045,6 +1061,11 @@
               Importer une sauvegarde
               <input type="file" id="importJsonInput" accept="application/json,.json" hidden>
             </label>
+            <label class="check-inline">
+              <input type="checkbox" id="importMergeMode">
+              <span>Fusionner avec les données actuelles (ajoute seulement les nouveaux éléments)</span>
+            </label>
+            <button class="btn ghost" id="btnRestoreSafety">Restaurer la sauvegarde de sécurité</button>
             <button class="btn ghost" id="btnExportCsvSettings">Exporter les dépenses (CSV)</button>
             <button class="btn danger ghost" id="btnResetData">Réinitialiser les données de démo</button>
           </div>
