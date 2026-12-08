@@ -4,4 +4,5 @@
     <string name="title_activity_main">Yusuan</string>
     <string name="package_name">com.zhaoside4444.yusuan</string>
     <string name="custom_url_scheme">com.zhaoside4444.yusuan</string>
+    <string name="shopping_widget_description">Affiche la liste de courses Yusuan active (lecture seule).</string>
 </resources>

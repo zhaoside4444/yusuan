@@ -246,10 +246,62 @@ function updatePriceRefPreview() {
     }
   }
 
+  function buildShoppingWidgetPayload() {
+    const lists = Array.isArray(state.shoppingLists) ? state.shoppingLists.slice() : [];
+    const list = (currentShoppingListId && lists.find(l => l.id === currentShoppingListId)) || lists[0] || null;
+    if (!list) {
+      return { title: 'Liste de courses', subtitle: 'Aucune liste', items: [], updatedAt: new Date().toISOString() };
+    }
+    const items = Array.isArray(list.items) ? list.items : [];
+    const remaining = items.filter(it => !it.checked && !it.unavailable).length;
+    const total = items.length;
+    const subtitle = `${remaining} restant(s) / ${total} article(s)`;
+    return {
+      title: (list.name || 'Liste de courses').slice(0, 60),
+      subtitle,
+      items: items.slice(0, 20).map(it => ({
+        name: String(it.name || '').slice(0, 60),
+        checked: !!it.checked,
+        unavailable: !!it.unavailable,
+        qty: it.qty ? `${String(it.qty).replace('.', ',')}${it.unit ? ' ' + it.unit : ''}` : ''
+      })),
+      updatedAt: new Date().toISOString()
+    };
+  }
+
+  async function syncShoppingWidget() {
+    if (!isNativeApp()) return;
+    const plugins = window.Capacitor && window.Capacitor.Plugins;
+    const ShoppingWidget = plugins && plugins.ShoppingWidget;
+    if (!ShoppingWidget || typeof ShoppingWidget.updateShoppingWidget !== 'function') return;
+    try {
+      await ShoppingWidget.updateShoppingWidget({ data: JSON.stringify(buildShoppingWidgetPayload()) });
+    } catch (e) {
+      console.warn('Widget sync failed', e);
+    }
+  }
+
+  async function consumeWidgetLaunch() {
+    if (!isNativeApp()) return;
+    const plugins = window.Capacitor && window.Capacitor.Plugins;
+    const ShoppingWidget = plugins && plugins.ShoppingWidget;
+    if (!ShoppingWidget || typeof ShoppingWidget.consumeOpenPage !== 'function') return;
+    try {
+      const res = await ShoppingWidget.consumeOpenPage();
+      if (res && res.page === 'courses') {
+        go('courses');
+        render();
+      }
+    } catch (e) {
+      console.warn('Widget launch consume failed', e);
+    }
+  }
+
   function saveState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       updateStorageInfo();
+      syncShoppingWidget();
     } catch (e) {
       console.error(e);
       const name = String((e && e.name) || '');
@@ -4680,9 +4732,21 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     });
   }
 
+  function setupWidgetLaunchHandling() {
+    consumeWidgetLaunch();
+    if (!isNativeApp()) return;
+    const AppPlugin = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (AppPlugin && typeof AppPlugin.addListener === 'function') {
+      AppPlugin.addListener('appStateChange', (st) => { if (st && st.isActive) consumeWidgetLaunch(); });
+      AppPlugin.addListener('resume', () => { consumeWidgetLaunch(); });
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) consumeWidgetLaunch(); });
+  }
+
   function init() {
     bindEvents();
     bindNativeNavigation();
+    setupWidgetLaunchHandling();
     setAnaPreset('6m');
     applySavedPriceFilters();
     if (!(uiPrefs && uiPrefs.priceFilters && uiPrefs.priceFilters.preset === 'custom')) {
@@ -4694,6 +4758,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     }
     // initial navigation state (no history)
     navigate('home', { push: false, scroll: false });
+    syncShoppingWidget();
     // Register service worker? No, file:// breaks it; skip.
     console.log('Yusuan ready', { expenses: state.expenses.length, prestations: state.prestations.length });
   }
