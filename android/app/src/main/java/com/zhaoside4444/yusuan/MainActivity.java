@@ -28,7 +28,8 @@ public class MainActivity extends BridgeActivity {
     private void handleWidgetIntent(Intent intent) {
         if (intent == null) return;
         String page = intent.getStringExtra("openPage");
-        if ("courses".equals(page)) {
+        String action = intent.getAction();
+        if ("courses".equals(page) || "com.zhaoside4444.yusuan.OPEN_COURSES".equals(action)) {
             SharedPreferences prefs = getSharedPreferences(PREF_PENDING, Context.MODE_PRIVATE);
             prefs.edit().putString(KEY_OPEN_PAGE, "courses").apply();
         }

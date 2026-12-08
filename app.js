@@ -282,18 +282,21 @@ function updatePriceRefPreview() {
   }
 
   async function consumeWidgetLaunch() {
-    if (!isNativeApp()) return;
+    if (!isNativeApp()) return null;
     const plugins = window.Capacitor && window.Capacitor.Plugins;
     const ShoppingWidget = plugins && plugins.ShoppingWidget;
-    if (!ShoppingWidget || typeof ShoppingWidget.consumeOpenPage !== 'function') return;
+    if (!ShoppingWidget || typeof ShoppingWidget.consumeOpenPage !== 'function') return null;
     try {
       const res = await ShoppingWidget.consumeOpenPage();
-      if (res && res.page === 'courses') {
-        go('courses');
-        render();
+      const page = res && res.page ? String(res.page) : null;
+      if (page === 'courses') {
+        navigate('courses', { push: false, scroll: false });
+        return page;
       }
+      return null;
     } catch (e) {
       console.warn('Widget launch consume failed', e);
+      return null;
     }
   }
 
@@ -4733,7 +4736,6 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   }
 
   function setupWidgetLaunchHandling() {
-    consumeWidgetLaunch();
     if (!isNativeApp()) return;
     const AppPlugin = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
     if (AppPlugin && typeof AppPlugin.addListener === 'function') {
@@ -4743,10 +4745,9 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) consumeWidgetLaunch(); });
   }
 
-  function init() {
+  async function init() {
     bindEvents();
     bindNativeNavigation();
-    setupWidgetLaunchHandling();
     setAnaPreset('6m');
     applySavedPriceFilters();
     if (!(uiPrefs && uiPrefs.priceFilters && uiPrefs.priceFilters.preset === 'custom')) {
@@ -4756,8 +4757,10 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if ($('priceFrom') && uiPrefs.priceFilters.from) $('priceFrom').value = uiPrefs.priceFilters.from;
       if ($('priceTo') && uiPrefs.priceFilters.to) $('priceTo').value = uiPrefs.priceFilters.to;
     }
-    // initial navigation state (no history)
-    navigate('home', { push: false, scroll: false });
+    // initial navigation state (no history) unless widget asked for a page.
+    const launchedPage = await consumeWidgetLaunch();
+    if (!launchedPage) navigate('home', { push: false, scroll: false });
+    setupWidgetLaunchHandling();
     syncShoppingWidget();
     // Register service worker? No, file:// breaks it; skip.
     console.log('Yusuan ready', { expenses: state.expenses.length, prestations: state.prestations.length });
