@@ -962,3 +962,15 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 .fx-balances-home .fx-balance-val { font-size:22px; }
 .fx-balance-item.is-neg { border-color:#efcaca; background:#fff7f7; }
 .fx-balance-item.is-neg .fx-balance-val { color:#b42318; }
+
+.template-manager-list { display:flex; flex-direction:column; }
+.template-manager-item { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:14px 0; border-bottom:1px solid var(--line-light); }
+.template-manager-item:last-child { border-bottom:none; padding-bottom:0; }
+.template-manager-main { min-width:0; }
+.template-manager-name { font-weight:700; color:var(--ink); }
+.template-manager-meta { font-size:12px; color:var(--ink-muted); margin-top:4px; line-height:1.45; }
+.template-manager-actions { display:flex; gap:8px; flex-wrap:wrap; flex-shrink:0; }
+@media (max-width: 720px) {
+  .template-manager-item { flex-direction:column; align-items:stretch; }
+  .template-manager-actions { justify-content:flex-end; }
+}

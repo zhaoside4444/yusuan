@@ -161,7 +161,10 @@
             <p class="eyebrow">Préparation des achats</p>
             <h1>Liste de courses</h1>
           </div>
-          <button class="btn primary" id="btnNewList">+ Nouvelle liste</button>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn ghost" id="btnManageShoppingTemplates">Modèles</button>
+            <button class="btn primary" id="btnNewList">+ Nouvelle liste</button>
+          </div>
         </div>
 
         <div class="panel">
@@ -1154,6 +1157,26 @@
           </div>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- MODAL: SHOPPING TEMPLATES MANAGER -->
+  <div class="modal-overlay" id="shoppingTemplatesModal">
+    <div class="modal sheet">
+      <div class="sheet-handle"></div>
+      <div class="modal-head">
+        <h2>Modèles de listes</h2>
+        <button class="icon-btn close-modal" data-close="shoppingTemplatesModal" aria-label="Fermer">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted small" style="margin-top:0">Réutilise un modèle pour créer une liste en un clic. Pour enregistrer un modèle, ouvre une liste puis clique sur « Modèle ».</p>
+        <div id="shoppingTemplatesManagerList" class="template-manager-list"></div>
+      </div>
+      <div class="form-actions">
+        <div class="form-actions-right">
+          <button type="button" class="btn ghost" data-close="shoppingTemplatesModal">Fermer</button>
+        </div>
+      </div>
     </div>
   </div>
 

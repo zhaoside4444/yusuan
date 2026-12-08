@@ -1717,6 +1717,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     else state.settings.shoppingTemplates.push(payload);
     saveState();
     render();
+    renderShoppingTemplateOptions($('shoppingListTemplate') ? $('shoppingListTemplate').value : '');
+    renderShoppingTemplatesManager();
     showToast(replaced ? `Modèle « ${cleanName} » mis à jour.` : `Modèle « ${cleanName} » enregistré.`, 'success');
   }
 
@@ -1731,7 +1733,98 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     state.settings.shoppingTemplates = (state.settings.shoppingTemplates || []).filter(t => t.id !== id);
     saveState();
     renderShoppingTemplateOptions('');
+    renderShoppingTemplatesManager();
     showToast('Modèle supprimé.', 'success');
+  }
+
+  function renderShoppingTemplatesManager() {
+    const wrap = $('shoppingTemplatesManagerList');
+    if (!wrap) return;
+    const templates = shoppingTemplates();
+    if (!templates.length) {
+      wrap.innerHTML = `<div class="empty-state" style="padding:18px 0"><div>Aucun modèle</div><p>Ouvre une liste de courses puis clique sur « Modèle » pour en enregistrer un.</p></div>`;
+      return;
+    }
+    wrap.innerHTML = templates.map(t => {
+      const count = (t.items || []).length;
+      const parts = [t.domain === 'PRO' ? 'Pro' : 'Perso', `${count} article${count > 1 ? 's' : ''}`];
+      if (t.prestationId) { const p = getPrestation(t.prestationId); if (p) parts.push(p.name); }
+      if (t.note) parts.push(t.note);
+      return `<div class="template-manager-item">
+        <div class="template-manager-main">
+          <div class="template-manager-name">${escapeHTML(t.name || 'Modèle')}</div>
+          <div class="template-manager-meta">${escapeHTML(parts.join(' · '))}</div>
+        </div>
+        <div class="template-manager-actions">
+          <button class="btn ghost small-btn" data-template-use="${t.id}">Utiliser</button>
+          <button class="btn ghost small-btn" data-template-rename="${t.id}">Renommer</button>
+          <button class="btn danger ghost small-btn" data-template-delete="${t.id}">Supprimer</button>
+        </div>
+      </div>`;
+    }).join('');
+    wrap.querySelectorAll('[data-template-use]').forEach(btn => btn.addEventListener('click', () => useShoppingTemplate(btn.dataset.templateUse)));
+    wrap.querySelectorAll('[data-template-rename]').forEach(btn => btn.addEventListener('click', () => renameShoppingTemplate(btn.dataset.templateRename)));
+    wrap.querySelectorAll('[data-template-delete]').forEach(btn => btn.addEventListener('click', () => deleteShoppingTemplateById(btn.dataset.templateDelete)));
+  }
+
+  function openShoppingTemplatesManager() {
+    renderShoppingTemplatesManager();
+    openModal('shoppingTemplatesModal');
+  }
+
+  function useShoppingTemplate(id) {
+    const t = shoppingTemplates().find(x => x.id === id);
+    if (!t) return;
+    closeModal('shoppingTemplatesModal');
+    openShoppingListModal(null);
+    const sel = $('shoppingListTemplate');
+    if (sel) { sel.value = t.id; sel.dispatchEvent(new Event('change')); }
+  }
+
+  function renameShoppingTemplate(id) {
+    state.settings = state.settings || {};
+    state.settings.shoppingTemplates = Array.isArray(state.settings.shoppingTemplates) ? state.settings.shoppingTemplates : [];
+    const t = state.settings.shoppingTemplates.find(x => x.id === id);
+    if (!t) return;
+    const name = prompt('Nouveau nom du modèle :', t.name || '');
+    if (name === null) return;
+    const clean = name.trim();
+    if (!clean) { showToast('Nom requis.', 'error'); return; }
+    const conflict = state.settings.shoppingTemplates.some(x => x.id !== id && normalizeName(x.name) === normalizeName(clean));
+    if (conflict) { showToast('Un modèle porte déjà ce nom.', 'error'); return; }
+    t.name = clean;
+    saveState();
+    renderShoppingTemplatesManager();
+    renderShoppingTemplateOptions($('shoppingListTemplate') ? $('shoppingListTemplate').value : '');
+    showToast('Modèle renommé.', 'success');
+  }
+
+  function deleteShoppingTemplateById(id) {
+    state.settings = state.settings || {};
+    const list = Array.isArray(state.settings.shoppingTemplates) ? state.settings.shoppingTemplates : [];
+    const idx = list.findIndex(t => t.id === id);
+    if (idx < 0) return;
+    const snapshot = JSON.parse(JSON.stringify(list[idx]));
+    if (!confirm(`Supprimer le modèle « ${snapshot.name} » ?`)) return;
+    list.splice(idx, 1);
+    state.settings.shoppingTemplates = list;
+    saveState();
+    renderShoppingTemplatesManager();
+    renderShoppingTemplateOptions($('shoppingListTemplate') ? $('shoppingListTemplate').value : '');
+    showToast(`Modèle « ${snapshot.name} » supprimé.`, 'success', {
+      actionLabel: 'Annuler',
+      duration: 5000,
+      onAction: () => {
+        state.settings = state.settings || {};
+        state.settings.shoppingTemplates = Array.isArray(state.settings.shoppingTemplates) ? state.settings.shoppingTemplates : [];
+        if (state.settings.shoppingTemplates.some(t => t.id === snapshot.id)) return;
+        state.settings.shoppingTemplates.splice(Math.min(idx, state.settings.shoppingTemplates.length), 0, snapshot);
+        saveState();
+        renderShoppingTemplatesManager();
+        renderShoppingTemplateOptions('');
+        showToast('Suppression annulée.', 'success');
+      }
+    });
   }
 
   function deleteShoppingListById(id) {
@@ -3641,6 +3734,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
     // shopping
     $('btnNewList').addEventListener('click', () => openShoppingListModal());
+    const btnManageTpl = $('btnManageShoppingTemplates');
+    if (btnManageTpl) btnManageTpl.addEventListener('click', openShoppingTemplatesManager);
     $('shoppingListForm').addEventListener('submit', saveShoppingListFromForm);
     $('btnDeleteListModal').addEventListener('click', () => { const id = $('shoppingListId').value.trim(); if (id) deleteShoppingListById(id); });
     $('btnSaveListTemplate').addEventListener('click', saveShoppingListAsTemplate);
