@@ -849,6 +849,18 @@
           <input type="text" class="input" id="expenseNote" placeholder="Remarque, n° ticket...">
         </label>
 
+        <details class="details-block" id="photosDetails">
+          <summary>Photos / justificatifs (optionnel)</summary>
+          <div class="details-body">
+            <p class="muted small">Ajoute une photo de ticket ou de produit. Les photos sont stockées sur cet appareil (IndexedDB) et restent disponibles hors ligne. Elles ne sont pas incluses dans l'export JSON.</p>
+            <div class="ocr-actions">
+              <input type="file" id="expensePhotosInput" accept="image/*" multiple class="input">
+              <button type="button" class="btn secondary" id="btnAddExpensePhotos">Ajouter</button>
+            </div>
+            <div id="expensePhotosList" class="photo-attachments"></div>
+          </div>
+        </details>
+
         <details class="details-block" id="warrantyDetails">
           <summary>Garantie (optionnel)</summary>
           <div class="details-body">

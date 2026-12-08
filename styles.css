@@ -974,3 +974,16 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
   .template-manager-item { flex-direction:column; align-items:stretch; }
   .template-manager-actions { justify-content:flex-end; }
 }
+
+.photo-attachments { display:flex; gap:10px; flex-wrap:wrap; margin-top:10px; }
+.photo-thumb { position:relative; width:78px; height:78px; border-radius:10px; overflow:hidden; border:1px solid var(--line); background:#f8f4f1; }
+.photo-thumb-btn { width:100%; height:100%; padding:0; border:none; background:transparent; cursor:pointer; display:block; }
+.photo-thumb-btn img { width:100%; height:100%; object-fit:cover; display:none; }
+.photo-thumb-btn img.loaded { display:block; }
+.photo-thumb-loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; color:var(--ink-muted); padding:4px; text-align:center; }
+.photo-thumb-remove { position:absolute; top:4px; right:4px; width:22px; height:22px; border:none; border-radius:999px; background:rgba(43,36,32,.72); color:#fff; cursor:pointer; line-height:1; font-size:14px; }
+.photo-thumb-remove:hover { background:rgba(198,40,40,.9); }
+
+.ocr-line-select { cursor:pointer; align-items:flex-start; }
+.ocr-line-check { margin-top:2px; flex-shrink:0; }
+.ocr-line-select .ocr-line-name { flex:1; }

@@ -491,6 +491,7 @@ function updatePriceRefPreview() {
     e.product = (e.product || '').trim();
     e.store = (e.store || '').trim();
     e.note = e.note || '';
+    e.photoIds = Array.isArray(e.photoIds) ? e.photoIds.filter(Boolean).map(String) : [];
     e.prestationId = e.prestationId || '';
     e.domain = e.domain === 'PRO' ? 'PRO' : 'PERSO';
     e.necessity = NECESSITY[e.necessity] ? e.necessity : 'besoin';
@@ -2095,10 +2096,27 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
   // ---------- MODAL HELPERS ----------
   function openModal(id) { $(id).classList.add('open'); document.body.style.overflow = 'hidden'; }
   function closeModal(id) {
+    if (id === 'expenseModal') {
+      const added = (photoState.addedIds || []).slice();
+      photoState.addedIds = [];
+      photoState.removedIds = [];
+      resetExpensePhotoDraft([]);
+      if (added.length) idbDeletePhotos(added).catch((e) => console.warn('photo cleanup failed', e));
+    }
     $(id).classList.remove('open');
     if (!qsa('.modal-overlay.open').length) document.body.style.overflow = '';
   }
-  function closeAllModals() { qsa('.modal-overlay.open').forEach(m => m.classList.remove('open')); document.body.style.overflow = ''; }
+  function closeAllModals() {
+    if ($('expenseModal') && $('expenseModal').classList.contains('open')) {
+      const added = (photoState.addedIds || []).slice();
+      photoState.addedIds = [];
+      photoState.removedIds = [];
+      resetExpensePhotoDraft([]);
+      if (added.length) idbDeletePhotos(added).catch((e) => console.warn('photo cleanup failed', e));
+    }
+    qsa('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+    document.body.style.overflow = '';
+  }
 
   function setNecessityValue(val) {
     const el = document.querySelector(`input[name="necessity"][value="${val}"]`);
@@ -2236,7 +2254,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     updatePriceRefPreview();
   }
 
-  function saveExpenseFromForm(e) {
+  async function saveExpenseFromForm(e) {
     e.preventDefault();
     const id = $('expenseId').value.trim();
     const currency = getSelectedExpenseCurrency();
@@ -2329,6 +2347,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       qty: qty, unit: qty ? unit : '', product, store, note,
       currency, originalAmountCents, fxRate, paymentMethod, eurPending,
       hasWarranty, warrantyMonths, warrantyEnd,
+      photoIds: getExpensePhotoIdsForSave(),
       recurringId: existingExpense ? (existingExpense.recurringId || '') : '',
       recurringType: existingExpense ? (existingExpense.recurringType || '') : '',
       periodStart: existingExpense ? (existingExpense.periodStart || '') : '',
@@ -2343,6 +2362,9 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       state.expenses.push(payload);
       showToast('Dépense enregistrée.', 'success');
     }
+    await commitRemovedExpensePhotos();
+    photoState.addedIds = [];
+    photoState.removedIds = [];
 
     if (payload.prestationId && payload.domain !== 'PRO') {
       // keep user's choice; do not override
@@ -2362,6 +2384,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const snapshot = JSON.parse(JSON.stringify(exp));
     state.expenses = state.expenses.filter(x => x.id !== id);
     saveState();
+    // Keep photo blobs in IndexedDB so undo remains possible (orphan cleanup can be added later).
     closeModal('expenseModal');
     render();
     showToast('Dépense supprimée.', 'success', {
@@ -2402,6 +2425,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('priceRefPreview').innerHTML = 'Saisis un montant + une quantité pour calculer le prix de référence.';
     $('priceDetails').open = false;
     resetOcrUi();
+    resetExpensePhotoDraft([]);
     if ($('expenseCurrency')) $('expenseCurrency').value = 'EUR';
     if ($('expenseCurrencyOther')) $('expenseCurrencyOther').value = '';
     if ($('expenseAmountEur')) $('expenseAmountEur').value = '';
@@ -2472,6 +2496,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if ($('expenseWarrantyEnd')) $('expenseWarrantyEnd').value = e.warrantyEnd || '';
       if ($('warrantyFields')) $('warrantyFields').style.display = e.hasWarranty ? '' : 'none';
       if ($('warrantyDetails')) $('warrantyDetails').open = !!e.hasWarranty;
+      resetExpensePhotoDraft(isDuplicate ? [] : (e.photoIds || []));
+      const photosDetails = $('photosDetails'); if (photosDetails) photosDetails.open = !isDuplicate && (e.photoIds || []).length > 0;
     }
     updateFxUi();
     updateWarrantyUi();
@@ -3288,6 +3314,227 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     });
   }
 
+  // ---------- PHOTOS (IndexedDB, local/offline) ----------
+  const PHOTO_DB = 'yusuan_photos_v1';
+  const PHOTO_STORE = 'photos';
+  const photoState = { ids: [], addedIds: [], removedIds: [], objectUrls: [] };
+
+  function openPhotoDb() {
+    return new Promise((resolve, reject) => {
+      if (!('indexedDB' in window)) { reject(new Error('IndexedDB indisponible')); return; }
+      const req = indexedDB.open(PHOTO_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('IndexedDB erreur'));
+    });
+  }
+  async function idbPutPhoto(record) {
+    const db = await openPhotoDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_STORE, 'readwrite');
+      tx.objectStore(PHOTO_STORE).put(record);
+      tx.oncomplete = () => { db.close(); resolve(record.id); };
+      tx.onerror = () => { const err = tx.error; db.close(); reject(err || new Error('IDB put failed')); };
+    });
+  }
+  async function idbGetPhoto(id) {
+    const db = await openPhotoDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_STORE, 'readonly');
+      const req = tx.objectStore(PHOTO_STORE).get(id);
+      req.onsuccess = () => { const v = req.result || null; db.close(); resolve(v); };
+      req.onerror = () => { const err = req.error; db.close(); reject(err || new Error('IDB get failed')); };
+    });
+  }
+  async function idbDeletePhotos(ids) {
+    const list = (ids || []).filter(Boolean);
+    if (!list.length) return;
+    const db = await openPhotoDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_STORE, 'readwrite');
+      const store = tx.objectStore(PHOTO_STORE);
+      list.forEach(id => store.delete(id));
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { const err = tx.error; db.close(); reject(err || new Error('IDB delete failed')); };
+    });
+  }
+  async function idbClearPhotos() {
+    if (!('indexedDB' in window)) return;
+    const db = await openPhotoDb();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(PHOTO_STORE, 'readwrite');
+      tx.objectStore(PHOTO_STORE).clear();
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { const err = tx.error; db.close(); reject(err || new Error('IDB clear failed')); };
+    });
+  }
+
+  function revokePhotoObjectUrls() {
+    (photoState.objectUrls || []).forEach(u => { try { URL.revokeObjectURL(u); } catch {} });
+    photoState.objectUrls = [];
+  }
+
+  function resetExpensePhotoDraft(ids) {
+    revokePhotoObjectUrls();
+    photoState.ids = Array.isArray(ids) ? ids.slice() : [];
+    photoState.addedIds = [];
+    photoState.removedIds = [];
+    renderExpensePhotoDraft();
+  }
+
+  async function cleanupAddedExpensePhotos() {
+    const ids = (photoState.addedIds || []).slice();
+    photoState.addedIds = [];
+    if (ids.length) try { await idbDeletePhotos(ids); } catch (e) { console.warn('photo cleanup failed', e); }
+  }
+
+  async function commitRemovedExpensePhotos() {
+    const ids = (photoState.removedIds || []).slice();
+    photoState.removedIds = [];
+    if (ids.length) try { await idbDeletePhotos(ids); } catch (e) { console.warn('photo delete failed', e); }
+  }
+
+  function renderExpensePhotoDraft() {
+    const wrap = $('expensePhotosList');
+    if (!wrap) return;
+    revokePhotoObjectUrls();
+    const ids = photoState.ids || [];
+    if (!ids.length) {
+      wrap.innerHTML = '<div class="muted small" style="margin-top:8px">Aucune photo.</div>';
+      return;
+    }
+    wrap.innerHTML = ids.map((id, idx) => `
+      <div class="photo-thumb" data-photo-id="${escapeHTML(id)}">
+        <button type="button" class="photo-thumb-btn" data-photo-open="${idx}" title="Ouvrir la photo">
+          <img alt="Photo ${idx + 1}" data-photo-img="${idx}">
+          <span class="photo-thumb-loading">...</span>
+        </button>
+        <button type="button" class="photo-thumb-remove" data-photo-remove="${idx}" aria-label="Supprimer la photo">&times;</button>
+      </div>`).join('');
+    wrap.querySelectorAll('[data-photo-remove]').forEach(btn => btn.addEventListener('click', () => removeExpensePhotoAt(Number(btn.dataset.photoRemove))));
+    wrap.querySelectorAll('[data-photo-open]').forEach(btn => btn.addEventListener('click', () => openExpensePhotoAt(Number(btn.dataset.photoOpen))));
+    // load thumbs async
+    ids.forEach(async (id, idx) => {
+      try {
+        const rec = await idbGetPhoto(id);
+        const img = wrap.querySelector(`[data-photo-img="${idx}"]`);
+        const loading = img ? img.parentElement.querySelector('.photo-thumb-loading') : null;
+        if (!img) return;
+        if (!rec || !rec.blob) { if (loading) loading.textContent = 'Introuvable'; return; }
+        const url = URL.createObjectURL(rec.blob);
+        photoState.objectUrls.push(url);
+        img.src = url;
+        img.onload = () => { img.classList.add('loaded'); if (loading) loading.remove(); };
+      } catch (e) {
+        const img = wrap.querySelector(`[data-photo-img="${idx}"]`);
+        const loading = img ? img.parentElement.querySelector('.photo-thumb-loading') : null;
+        if (loading) loading.textContent = 'Erreur';
+      }
+    });
+  }
+
+  async function addExpensePhotosFromInput() {
+    const input = $('expensePhotosInput');
+    const files = input && input.files ? Array.from(input.files) : [];
+    if (!files.length) { showToast('Choisis une photo.', 'error'); return; }
+    const btn = $('btnAddExpensePhotos');
+    if (btn) { btn.disabled = true; btn.textContent = 'Ajout...'; }
+    let added = 0;
+    try {
+      for (const file of files) {
+        const { blob, dataUrl, mimeType } = await fileToImageBlob(file, 1600);
+        const id = uid('ph');
+        await idbPutPhoto({ id, blob, mimeType: mimeType || blob.type || 'image/jpeg', name: file.name || '', createdAt: new Date().toISOString(), size: blob.size || 0 });
+        photoState.ids.push(id);
+        photoState.addedIds.push(id);
+        added += 1;
+        // small preview warmup not necessary; render will load
+      }
+      if (input) input.value = '';
+      renderExpensePhotoDraft();
+      showToast(added > 1 ? `${added} photos ajoutées.` : 'Photo ajoutée.', 'success');
+    } catch (e) {
+      console.error('add photo failed', e);
+      const msg = String(e && e.message || e || '').toLowerCase();
+      if (msg.includes('quota') || msg.includes('storage')) showToast('Stockage photo insuffisant sur cet appareil.', 'error');
+      else showToast("Impossible d'ajouter la photo.", 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Ajouter'; }
+    }
+  }
+
+  function fileToImageBlob(file, maxDim) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(reader.error || new Error('Lecture fichier impossible'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Image invalide'));
+        img.onload = () => {
+          try {
+            let w = img.width || 1, h = img.height || 1;
+            const scale = Math.min(1, (maxDim || 1600) / Math.max(w, h));
+            w = Math.max(1, Math.round(w * scale)); h = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w; canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => {
+              if (!blob) { reject(new Error('Conversion image impossible')); return; }
+              resolve({ blob, mimeType: blob.type || 'image/jpeg', dataUrl: '' });
+            }, 'image/jpeg', 0.82);
+          } catch (err) { reject(err); }
+        };
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function removeExpensePhotoAt(idx) {
+    const id = photoState.ids[idx];
+    if (!id) return;
+    photoState.ids.splice(idx, 1);
+    const addedIdx = photoState.addedIds.indexOf(id);
+    if (addedIdx >= 0) {
+      photoState.addedIds.splice(addedIdx, 1);
+      try { await idbDeletePhotos([id]); } catch (e) { console.warn(e); }
+    } else {
+      photoState.removedIds.push(id);
+    }
+    renderExpensePhotoDraft();
+  }
+
+  async function openExpensePhotoAt(idx) {
+    const id = photoState.ids[idx];
+    if (!id) return;
+    try {
+      const rec = await idbGetPhoto(id);
+      if (!rec || !rec.blob) { showToast('Photo introuvable sur cet appareil.', 'error'); return; }
+      const url = URL.createObjectURL(rec.blob);
+      // open in new tab/window; revoke later
+      const w = window.open(url, '_blank');
+      setTimeout(() => { try { if (!w || w.closed) URL.revokeObjectURL(url); else { /* leave */ } } catch {} URL.revokeObjectURL(url); }, 60000);
+      // fallback: if popup blocked, trigger download-like open
+      if (!w) {
+        const a = document.createElement('a');
+        a.href = url; a.target = '_blank'; a.rel = 'noopener'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+      }
+    } catch (e) {
+      console.error(e);
+      showToast("Impossible d'ouvrir la photo.", 'error');
+    }
+  }
+
+  function getExpensePhotoIdsForSave() {
+    return (photoState.ids || []).slice();
+  }
+
   // ---------- OCR TICKET (optional, network required) ----------
   const ocrState = { result: null, busy: false };
 
@@ -3411,10 +3658,11 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const date = res.date ? formatDateShort(res.date) : '-';
     const merchant = res.merchant || '-';
     const lines = items.length
-      ? '<div class="ocr-lines">' + items.map(it => {
-          const amt = it.amount != null ? formatEUR(centsRound(it.amount * 100)) : '';
+      ? '<div class="ocr-lines">' + items.map((it, idx) => {
+          const amt = it.amount != null ? formatEUR(centsRound(it.amount * 100)) : '<span class="muted">sans montant</span>';
           const qty = (it.qty != null && it.unit) ? ` (${String(it.qty).replace('.', ',')} ${escapeHTML(it.unit)})` : '';
-          return `<div class="ocr-line"><span class="ocr-line-name">${escapeHTML(it.label || 'Article')}${qty}</span><span class="ocr-line-amt">${escapeHTML(amt)}</span></div>`;
+          const checked = it.amount != null && it.amount > 0 ? 'checked' : '';
+          return `<label class="ocr-line ocr-line-select"><input type="checkbox" class="ocr-line-check" data-ocr-line="${idx}" ${checked}><span class="ocr-line-name">${escapeHTML(it.label || 'Article')}${qty}</span><span class="ocr-line-amt">${amt}</span></label>`;
         }).join('') + '</div>'
       : '<div class="muted small" style="margin-top:8px">Aucune ligne détaillée détectée (le total peut quand même être utilisé).</div>';
     box.style.display = 'block';
@@ -3424,13 +3672,85 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       ${lines}
       <div class="ocr-apply-row">
         <button type="button" class="btn primary" id="btnApplyOcr">Appliquer au formulaire</button>
+        ${items.length ? '<button type="button" class="btn secondary" id="btnCreateOcrExpenses">Créer les lignes en dépenses</button>' : ''}
         <button type="button" class="btn ghost" id="btnClearOcr">Effacer</button>
       </div>
-      <p class="muted small" style="margin-top:8px">Vérifie les montants avant d'enregistrer (l'IA peut se tromper).</p>`;
+      <p class="muted small" style="margin-top:8px">Vérifie les montants avant d'enregistrer (l'IA peut se tromper). "Créer les lignes" ajoute une dépense par ligne cochée.</p>`;
     const applyBtn = $('btnApplyOcr');
     if (applyBtn) applyBtn.addEventListener('click', applyOcrResultToExpenseForm);
+    const createBtn = $('btnCreateOcrExpenses');
+    if (createBtn) createBtn.addEventListener('click', createExpensesFromOcrLines);
     const clearBtn = $('btnClearOcr');
     if (clearBtn) clearBtn.addEventListener('click', () => { clearOcrResult(); setOcrStatus('Résultat effacé.'); });
+  }
+
+  function createExpensesFromOcrLines() {
+    const res = ocrState.result;
+    if (!res || !Array.isArray(res.items) || !res.items.length) { showToast('Aucune ligne de ticket à créer.', 'error'); return; }
+    const checks = Array.from(document.querySelectorAll('[data-ocr-line]'));
+    const selected = checks.length ? checks.filter(c => c.checked).map(c => Number(c.dataset.ocrLine)) : res.items.map((_, i) => i);
+    const items = selected.map(i => res.items[i]).filter(it => it && it.amount != null && Number(it.amount) > 0);
+    if (!items.length) { showToast('Sélectionne au moins une ligne avec un montant.', 'error'); return; }
+
+    const date = res.date || (($('expenseDate') && $('expenseDate').value) || todayISO());
+    const store = (res.merchant || (($('expenseStore') && $('expenseStore').value) || '')).trim();
+    const domain = ($('expenseDomain') && $('expenseDomain').value === 'PRO') ? 'PRO' : 'PERSO';
+    const prestationId = ($('expensePrestation') && $('expensePrestation').value) || '';
+    const paymentMethod = ($('expensePaymentMethod') && $('expensePaymentMethod').value) || '';
+    const noteBase = 'Import ticket OCR' + (store ? ` (${store})` : '');
+    const created = [];
+    for (const it of items) {
+      const amountCents = centsRound(Number(it.amount) * 100);
+      if (!amountCents || amountCents <= 0) continue;
+      const label = String(it.label || 'Article ticket').trim() || 'Article ticket';
+      const categoryId = suggestCategoryIdFromText(`${store} ${label}`);
+      const qty = (it.qty != null && isFinite(Number(it.qty)) && Number(it.qty) > 0) ? Number(it.qty) : null;
+      const unit = it.unit || '';
+      const payload = enrichExpense({
+        id: uid('exp'),
+        date,
+        amountCents,
+        label,
+        categoryId,
+        necessity: (getCategory(categoryId).defaultNecessity) || 'besoin',
+        domain: prestationId ? 'PRO' : domain,
+        prestationId,
+        qty,
+        unit: qty ? unit : '',
+        product: label,
+        store,
+        note: noteBase,
+        currency: 'EUR',
+        originalAmountCents: amountCents,
+        fxRate: 1,
+        paymentMethod,
+        eurPending: false,
+        hasWarranty: false,
+        warrantyMonths: null,
+        warrantyEnd: '',
+        photoIds: []
+      });
+      state.expenses.push(payload);
+      created.push(payload);
+    }
+    if (!created.length) { showToast('Aucune dépense créée (montants invalides).', 'error'); return; }
+    saveState();
+    closeModal('expenseModal');
+    render();
+    const total = created.reduce((s, e) => s + (e.amountCents || 0), 0);
+    showToast(`${created.length} dépense(s) créée(s) (${formatEUR(total)}).`, 'success', {
+      actionLabel: 'Annuler',
+      duration: 7000,
+      onAction: () => {
+        const ids = new Set(created.map(e => e.id));
+        const before = state.expenses.length;
+        state.expenses = state.expenses.filter(e => !ids.has(e.id));
+        if (state.expenses.length === before) return;
+        saveState();
+        render();
+        showToast('Création OCR annulée.', 'success');
+      }
+    });
   }
 
   function applyOcrResultToExpenseForm() {
@@ -3753,6 +4073,9 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     });
     const btnDeleteTemplate = $('btnDeleteShoppingTemplate');
     if (btnDeleteTemplate) btnDeleteTemplate.addEventListener('click', deleteSelectedShoppingTemplate);
+
+    const btnAddPhotos = $('btnAddExpensePhotos');
+    if (btnAddPhotos) btnAddPhotos.addEventListener('click', addExpensePhotosFromInput);
     $('btnAddShopItem').addEventListener('click', addShoppingItemFromBar);
     $('shopItemName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
     $('shopItemPrice').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
