@@ -324,6 +324,7 @@ function updatePriceRefPreview() {
       qty: it.qty,
       unit: it.unit || '',
       priceCents: Math.max(0, Number(it.priceCents) || 0),
+      priceMode: it.priceMode === 'total' ? 'total' : 'unit',
       necessity: NECESSITY[it.necessity] ? it.necessity : 'besoin',
       checked: false,
       unavailable: false,
@@ -643,15 +644,34 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     };
   }
 
+  function shoppingItemUnitPriceCents(it) {
+    const price = Math.max(0, Number(it && it.priceCents) || 0);
+    if (!price) return 0;
+    const qty = Number(it && it.qty);
+    const mode = it && it.priceMode === 'total' ? 'total' : 'unit';
+    if (mode === 'total' && qty > 0) return Math.round(price / qty);
+    return price;
+  }
+  function shoppingItemLineTotalCents(it) {
+    const price = Math.max(0, Number(it && it.priceCents) || 0);
+    if (!price) return 0;
+    const qty = Number(it && it.qty);
+    const mode = it && it.priceMode === 'total' ? 'total' : 'unit';
+    if (mode === 'total') return price;
+    return Math.round(price * (qty > 0 ? qty : 1));
+  }
+
   function migrateShoppingItem(it) {
     if (!it || typeof it !== 'object') return null;
     const qty = parseQty(it.qty);
+    const priceMode = it.priceMode === 'total' ? 'total' : 'unit';
     return {
       id: it.id || uid('sitem'),
       name: String(it.name || '').trim(),
       qty: qty,
       unit: it.unit || '',
       priceCents: Math.max(0, Number(it.priceCents) || 0),
+      priceMode, // 'unit' = prix par unité/pièce/kg... ; 'total' = prix total de la ligne
       necessity: NECESSITY[it.necessity] ? it.necessity : 'besoin',
       checked: !!it.checked,
       unavailable: !!it.unavailable,
@@ -1628,8 +1648,14 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     } else {
       itemsWrap.innerHTML = items.map(it => {
         const qty = it.qty ? `${String(it.qty).replace('.', ',')} ${escapeHTML(it.unit || '')}`.trim() : '';
-        const price = it.priceCents ? formatEUR(it.priceCents) : '<span class="muted">Prix ?</span>';
-        const lineTotal = (it.priceCents && it.qty) ? formatEUR(Math.round(it.priceCents * Number(it.qty))) : (it.priceCents ? formatEUR(it.priceCents) : '');
+        const mode = it.priceMode === 'total' ? 'total' : 'unit';
+        const unitPrice = shoppingItemUnitPriceCents(it);
+        const lineTotalCents = shoppingItemLineTotalCents(it);
+        const price = it.priceCents
+          ? (mode === 'total' ? `${formatEUR(it.priceCents)} <span class=\"muted small\">total</span>` : `${formatEUR(it.priceCents)} <span class=\"muted small\">/ unité</span>`)
+          : '<span class="muted">Prix ?</span>';
+        const lineTotal = lineTotalCents ? formatEUR(lineTotalCents) : '';
+        const unitHint = (mode === 'total' && qty && unitPrice) ? ` • ${formatEUR(unitPrice)}/u` : '';
         const unavail = it.unavailable ? '<span class="pill muted" style="margin-left:6px">Indisponible</span>' : '';
         const checkedClass = it.checked ? ' checked' : '';
         return `<div class="shopping-item${checkedClass}" data-shop-item="${it.id}">
@@ -1918,6 +1944,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const qty = parseQty($('shopItemQty').value);
     const unit = $('shopItemUnit').value;
     const priceCents = parseAmountToCents($('shopItemPrice').value); // optional
+    const priceMode = ($('shopItemPriceMode') && $('shopItemPriceMode').value === 'total') ? 'total' : 'unit';
     const necessity = $('shopItemNecessity').value || 'besoin';
     const key = normalizeName(name);
     const existing = (list.items || []).find(it => !it.checked && normalizeName(it.name) === key && (it.unit || '') === (unit || ''));
@@ -1925,7 +1952,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       // merge: keep existing price if new is empty, add qty
       if (qty && existing.qty) existing.qty = Number(existing.qty) + qty;
       else if (qty && !existing.qty) existing.qty = qty;
-      if (priceCents) existing.priceCents = priceCents;
+      if (priceCents) { existing.priceCents = priceCents; existing.priceMode = priceMode; }
       if (unit && !existing.unit) existing.unit = unit;
       showToast('Article fusionné (doublon évité).', 'success');
     } else {
@@ -1936,6 +1963,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
         qty: qty || (known && known.qty) || null,
         unit: unit || (known && known.unit) || '',
         priceCents: priceCents || 0,
+        priceMode,
         necessity,
         categoryId: (known && known.categoryId) || 'cat_alimentation',
         checked: false,
@@ -1996,11 +2024,19 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (qtyStr === null) return;
     const priceStr = prompt('Prix € (laisser vide si inconnu) :', it.priceCents ? formatAmountInput(it.priceCents) : '');
     if (priceStr === null) return;
+    let priceMode = it.priceMode === 'total' ? 'total' : 'unit';
+    if (priceStr.trim() !== '') {
+      const modeAns = prompt('Type de prix : "u" = prix par unité/pièce/kg, "t" = prix total de la ligne (ex: plaquette).', priceMode === 'total' ? 't' : 'u');
+      if (modeAns === null) return;
+      const v = String(modeAns).trim().toLowerCase();
+      priceMode = (v.startsWith('t') || v.includes('total') || v.includes('ligne')) ? 'total' : 'unit';
+    }
     it.name = name.trim() || it.name;
     const q = parseQty(qtyStr);
     it.qty = (q === null ? it.qty : (q > 0 ? q : null));
     const pc = parseAmountToCents(priceStr);
     it.priceCents = pc || 0;
+    it.priceMode = priceMode;
     saveState(); render();
   }
 
@@ -2015,7 +2051,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const date = todayISO();
     let count = 0;
     for (const it of items) {
-      const amountCents = Math.round((Number(it.priceCents) || 0) * (Number(it.qty) || 1));
+      const amountCents = shoppingItemLineTotalCents(it);
       const e = enrichExpense({
         id: uid('exp'),
         type: 'expense',

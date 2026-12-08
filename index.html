@@ -197,6 +197,8 @@
                 <select class="input" id="shopItemUnit">
                   <option value="">Unité</option>
                   <option value="piece">pièce</option>
+                  <option value="lot">lot / paquet</option>
+                  <option value="boite">boîte</option>
                   <option value="g">g</option>
                   <option value="kg">kg</option>
                   <option value="ml">ml</option>
@@ -204,6 +206,10 @@
                   <option value="L">L</option>
                 </select>
                 <input type="text" inputmode="decimal" class="input" id="shopItemPrice" placeholder="Prix € (optionnel)">
+                <select class="input" id="shopItemPriceMode" title="Type de prix">
+                  <option value="unit">/ unité</option>
+                  <option value="total">total ligne</option>
+                </select>
                 <select class="input" id="shopItemNecessity">
                   <option value="indispensable">Indispensable</option>
                   <option value="besoin" selected>Besoin</option>
