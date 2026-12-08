@@ -261,6 +261,34 @@ function updatePriceRefPreview() {
     }
   }
 
+  function migrateShoppingTemplate(t) {
+    if (!t || typeof t !== 'object') return null;
+    const items = Array.isArray(t.items) ? t.items.map(migrateShoppingItem).filter(Boolean).map(it => ({
+      id: uid('sitem'),
+      name: it.name,
+      qty: it.qty,
+      unit: it.unit || '',
+      priceCents: Math.max(0, Number(it.priceCents) || 0),
+      necessity: NECESSITY[it.necessity] ? it.necessity : 'besoin',
+      checked: false,
+      unavailable: false,
+      convertedExpenseId: '',
+      categoryId: it.categoryId || 'cat_alimentation',
+      note: it.note || ''
+    })) : [];
+    const name = String(t.name || '').trim();
+    if (!name) return null;
+    return {
+      id: t.id || uid('stpl'),
+      name,
+      domain: t.domain === 'PRO' ? 'PRO' : 'PERSO',
+      prestationId: t.prestationId || '',
+      note: t.note || '',
+      items,
+      createdAt: t.createdAt || todayISO()
+    };
+  }
+
   function migrateState(s) {
     s.version = s.version || 1;
     s.categories = Array.isArray(s.categories) && s.categories.length ? s.categories : DEFAULT_CATEGORIES.slice();
@@ -287,10 +315,12 @@ function updatePriceRefPreview() {
     if (typeof s.settings.travelMode !== 'boolean') s.settings.travelMode = false;
     if (typeof s.settings.travelCurrency !== 'string') s.settings.travelCurrency = 'EUR';
     s.settings.travelCurrency = normalizeCurrency(s.settings.travelCurrency || 'EUR');
+    if (!Array.isArray(s.settings.shoppingTemplates)) s.settings.shoppingTemplates = [];
     s.expenses = s.expenses.map(e => isPriceObservation(e) ? enrichPriceObservation(e) : enrichExpense(e));
     s.recurring = s.recurring.map(r => migrateRecurring(r)).filter(Boolean);
     s.fxExchanges = s.fxExchanges.map(x => migrateFxExchange(x)).filter(Boolean);
     s.shoppingLists = s.shoppingLists.map(l => migrateShoppingList(l)).filter(Boolean);
+    s.settings.shoppingTemplates = s.settings.shoppingTemplates.map(t => migrateShoppingTemplate(t)).filter(Boolean);
     return s;
   }
 
@@ -1577,6 +1607,22 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       ${missing ? `<span class="muted">${missing} sans prix</span>` : ''}`;
   }
 
+  function shoppingTemplates() {
+    const list = (state.settings && Array.isArray(state.settings.shoppingTemplates)) ? state.settings.shoppingTemplates : [];
+    return list.slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'fr'));
+  }
+
+  function renderShoppingTemplateOptions(selectedId) {
+    const sel = $('shoppingListTemplate');
+    if (!sel) return;
+    const templates = shoppingTemplates();
+    sel.innerHTML = '<option value="">— Aucun modèle —</option>' + templates.map(t => {
+      const n = (t.items || []).length;
+      return `<option value="${escapeHTML(t.id)}">${escapeHTML(t.name)} (${n})</option>`;
+    }).join('');
+    if (selectedId && templates.some(t => t.id === selectedId)) sel.value = selectedId;
+  }
+
   function openShoppingListModal(id = null) {
     $('shoppingListForm').reset();
     $('shoppingListId').value = '';
@@ -1584,6 +1630,9 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('btnDeleteListModal').style.display = 'none';
     $('shoppingListMonth').value = currentMonth;
     $('shoppingListDomain').value = 'PERSO';
+    renderShoppingTemplateOptions('');
+    const tplField = $('shoppingListTemplateField');
+    if (tplField) tplField.style.display = id ? 'none' : '';
     if (id) {
       const l = getShoppingListById(id);
       if (!l) return;
@@ -1594,6 +1643,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       $('shoppingListMonth').value = l.month || currentMonth;
       $('shoppingListDomain').value = l.domain || 'PERSO';
       if ($('shoppingListPrestation')) $('shoppingListPrestation').value = l.prestationId || '';
+      if ($('shoppingListNote')) $('shoppingListNote').value = l.note || '';
     }
     openModal('shoppingListModal');
     setTimeout(() => $('shoppingListName').focus(), 80);
@@ -1606,13 +1656,18 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const month = $('shoppingListMonth').value || currentMonth;
     const domain = $('shoppingListDomain').value === 'PRO' ? 'PRO' : 'PERSO';
     const prestationId = $('shoppingListPrestation') ? $('shoppingListPrestation').value : '';
+    const note = $('shoppingListNote') ? $('shoppingListNote').value.trim() : '';
+    const templateId = !id && $('shoppingListTemplate') ? $('shoppingListTemplate').value : '';
+    const template = templateId ? shoppingTemplates().find(t => t.id === templateId) : null;
+    const templateItems = template ? (template.items || []).map(it => migrateShoppingItem({ ...it, id: uid('sitem'), checked: false, unavailable: false, convertedExpenseId: '' })).filter(Boolean) : [];
     const payload = migrateShoppingList({
       id: id || uid('list'),
       name,
       month,
       domain: prestationId ? 'PRO' : domain,
       prestationId,
-      items: id ? ((getShoppingListById(id) || {}).items || []) : [],
+      note,
+      items: id ? ((getShoppingListById(id) || {}).items || []) : templateItems,
       createdAt: id ? ((getShoppingListById(id) || {}).createdAt || new Date().toISOString()) : new Date().toISOString(),
     });
     if (id) {
@@ -1622,11 +1677,61 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     } else {
       state.shoppingLists.push(payload);
       currentShoppingListId = payload.id;
-      showToast('Liste créée.', 'success');
+      showToast(template ? `Liste créée depuis « ${template.name} ».` : 'Liste créée.', 'success');
     }
     saveState();
     closeModal('shoppingListModal');
     render();
+  }
+
+  function saveShoppingListAsTemplate() {
+    const list = currentShoppingListId ? getShoppingListById(currentShoppingListId) : null;
+    if (!list) { showToast('Aucune liste sélectionnée.', 'error'); return; }
+    const defaultName = (list.name || 'Modèle').trim();
+    const name = prompt('Nom du modèle :', defaultName);
+    if (name === null) return;
+    const cleanName = name.trim();
+    if (!cleanName) { showToast('Nom du modèle requis.', 'error'); return; }
+    state.settings = state.settings || {};
+    state.settings.shoppingTemplates = Array.isArray(state.settings.shoppingTemplates) ? state.settings.shoppingTemplates : [];
+    const items = (list.items || []).map(it => migrateShoppingItem({
+      ...it,
+      id: uid('sitem'),
+      checked: false,
+      unavailable: false,
+      convertedExpenseId: ''
+    })).filter(Boolean);
+    const existingIdx = state.settings.shoppingTemplates.findIndex(t => normalizeName(t.name) === normalizeName(cleanName));
+    const payload = migrateShoppingTemplate({
+      id: existingIdx >= 0 ? state.settings.shoppingTemplates[existingIdx].id : uid('stpl'),
+      name: cleanName,
+      domain: list.domain || 'PERSO',
+      prestationId: list.prestationId || '',
+      note: list.note || '',
+      items,
+      createdAt: existingIdx >= 0 ? (state.settings.shoppingTemplates[existingIdx].createdAt || todayISO()) : todayISO()
+    });
+    if (!payload) return;
+    const replaced = existingIdx >= 0;
+    if (replaced) state.settings.shoppingTemplates[existingIdx] = payload;
+    else state.settings.shoppingTemplates.push(payload);
+    saveState();
+    render();
+    showToast(replaced ? `Modèle « ${cleanName} » mis à jour.` : `Modèle « ${cleanName} » enregistré.`, 'success');
+  }
+
+  function deleteSelectedShoppingTemplate() {
+    const sel = $('shoppingListTemplate');
+    const id = sel ? sel.value : '';
+    if (!id) { showToast('Sélectionne un modèle à supprimer.', 'error'); return; }
+    const tpl = shoppingTemplates().find(t => t.id === id);
+    if (!tpl) return;
+    if (!confirm(`Supprimer le modèle « ${tpl.name} » ?`)) return;
+    state.settings = state.settings || {};
+    state.settings.shoppingTemplates = (state.settings.shoppingTemplates || []).filter(t => t.id !== id);
+    saveState();
+    renderShoppingTemplateOptions('');
+    showToast('Modèle supprimé.', 'success');
   }
 
   function deleteShoppingListById(id) {
@@ -2901,8 +3006,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
 
   function mergeImportedState(imported) {
     const incoming = migrateState(imported);
-    const counts = { categories: 0, prestations: 0, expenses: 0, envelopes: 0, recurring: 0, shoppingLists: 0, fxExchanges: 0 };
-    for (const key of Object.keys(counts)) {
+    const counts = { categories: 0, prestations: 0, expenses: 0, envelopes: 0, recurring: 0, shoppingLists: 0, fxExchanges: 0, shoppingTemplates: 0 };
+    for (const key of ['categories', 'prestations', 'expenses', 'envelopes', 'recurring', 'shoppingLists', 'fxExchanges']) {
       const existing = new Set((state[key] || []).map(x => x && x.id).filter(Boolean));
       const toAdd = [];
       for (const item of (incoming[key] || [])) {
@@ -2913,6 +3018,23 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if (toAdd.length) {
         state[key] = (state[key] || []).concat(toAdd);
         counts[key] = toAdd.length;
+      }
+    }
+    // merge shopping templates stored in settings
+    const inTemplates = (incoming.settings && Array.isArray(incoming.settings.shoppingTemplates)) ? incoming.settings.shoppingTemplates : [];
+    if (inTemplates.length) {
+      state.settings = state.settings || {};
+      const existingNames = new Set((state.settings.shoppingTemplates || []).map(t => normalizeName(t && t.name)));
+      const toAdd = [];
+      for (const t of inTemplates) {
+        const nameKey = normalizeName(t && t.name);
+        if (!t || !nameKey || existingNames.has(nameKey)) continue;
+        toAdd.push(t);
+        existingNames.add(nameKey);
+      }
+      if (toAdd.length) {
+        state.settings.shoppingTemplates = (state.settings.shoppingTemplates || []).concat(toAdd);
+        counts.shoppingTemplates = toAdd.length;
       }
     }
     return counts;
@@ -3521,8 +3643,21 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('btnNewList').addEventListener('click', () => openShoppingListModal());
     $('shoppingListForm').addEventListener('submit', saveShoppingListFromForm);
     $('btnDeleteListModal').addEventListener('click', () => { const id = $('shoppingListId').value.trim(); if (id) deleteShoppingListById(id); });
+    $('btnSaveListTemplate').addEventListener('click', saveShoppingListAsTemplate);
     $('btnEditList').addEventListener('click', () => { if (currentShoppingListId) openShoppingListModal(currentShoppingListId); });
     $('btnDeleteList').addEventListener('click', () => { if (currentShoppingListId) deleteShoppingListById(currentShoppingListId); });
+    const tplSel = $('shoppingListTemplate');
+    if (tplSel) tplSel.addEventListener('change', () => {
+      const t = shoppingTemplates().find(x => x.id === tplSel.value);
+      if (!t) return;
+      if (!$('shoppingListName').value.trim()) $('shoppingListName').value = t.name;
+      if ($('shoppingListDomain') && t.domain) $('shoppingListDomain').value = t.domain;
+      if ($('shoppingListPrestation')) $('shoppingListPrestation').value = t.prestationId || '';
+      if ($('shoppingListNote') && t.note && !$('shoppingListNote').value.trim()) $('shoppingListNote').value = t.note;
+      if (t.prestationId && $('shoppingListDomain')) $('shoppingListDomain').value = 'PRO';
+    });
+    const btnDeleteTemplate = $('btnDeleteShoppingTemplate');
+    if (btnDeleteTemplate) btnDeleteTemplate.addEventListener('click', deleteSelectedShoppingTemplate);
     $('btnAddShopItem').addEventListener('click', addShoppingItemFromBar);
     $('shopItemName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
     $('shopItemPrice').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });

@@ -181,6 +181,7 @@
                   <p class="muted small" id="shoppingListMeta" style="margin-top:4px">Crée une liste pour préparer un achat (perso ou prestation).</p>
                 </div>
                 <div class="shopping-detail-actions" id="shoppingDetailActions" style="display:none">
+                  <button class="btn ghost small-btn" id="btnSaveListTemplate">Modèle</button>
                   <button class="btn ghost small-btn" id="btnEditList">Modifier</button>
                   <button class="btn danger ghost small-btn" id="btnDeleteList">Supprimer</button>
                 </div>
@@ -1166,6 +1167,16 @@
       </div>
       <form id="shoppingListForm" class="form">
         <input type="hidden" id="shoppingListId">
+        <label class="field" id="shoppingListTemplateField">
+          <span>Modèle (optionnel)</span>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <select class="input" id="shoppingListTemplate" style="flex:1;">
+              <option value="">— Aucun modèle —</option>
+            </select>
+            <button type="button" class="btn ghost small-btn" id="btnDeleteShoppingTemplate" title="Supprimer le modèle sélectionné">Suppr.</button>
+          </div>
+          <span class="field-hint">Pré-remplit la liste avec les articles d'un modèle enregistré.</span>
+        </label>
         <label class="field">
           <span>Nom de la liste</span>
           <input type="text" class="input" id="shoppingListName" placeholder="Ex. Courses semaine, Buffet 30 pers." required>
