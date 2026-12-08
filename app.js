@@ -1589,8 +1589,11 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     const meta = $('shoppingListMeta');
     const actions = $('shoppingDetailActions');
     const budgetBox = $('shoppingBudgetBox');
+    const budgetDetails = $('shoppingBudgetDetails');
     const addBar = $('shoppingAddBar');
     const addHint = $('shoppingAddHint');
+    const addDetails = $('shoppingAddDetails');
+    const listsPanel = $('shoppingListsPanel');
     const itemsWrap = $('shoppingItems');
     const footer = $('shoppingFooter');
 
@@ -1599,8 +1602,11 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       meta.textContent = 'Crée une liste pour préparer un achat (perso ou prestation).';
       actions.style.display = 'none';
       budgetBox.style.display = 'none';
+      if (budgetDetails) budgetDetails.style.display = 'none';
       addBar.style.display = 'none';
       addHint.style.display = 'none';
+      if (addDetails) { addDetails.style.display = 'none'; addDetails.open = false; }
+      if (listsPanel) listsPanel.open = true;
       footer.style.display = 'none';
       itemsWrap.innerHTML = `<div class="empty-state" style="padding:18px 0">Sélectionne ou crée une liste.</div>`;
       return;
@@ -1615,6 +1621,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     actions.style.display = '';
     addBar.style.display = '';
     addHint.style.display = '';
+    if (addDetails) addDetails.style.display = '';
+    if (listsPanel) listsPanel.open = false;
 
     // budget box
     let budgetLines = [];
@@ -1638,8 +1646,15 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       budgetLines.push(`<div class="shopping-budget-line"><span>Total estimé liste</span><span>${formatEUR(listTotal)}</span></div>`);
       budgetLines.push(`<div class="shopping-budget-line ${after < 0 ? 'bad' : 'good'}"><span>Après liste (mois)</span><span>${formatEUR(after)}</span></div>`);
     }
-    if (budgetLines.length) { budgetBox.style.display = ''; budgetBox.innerHTML = budgetLines.join(''); }
-    else { budgetBox.style.display = 'none'; budgetBox.innerHTML = ''; }
+    if (budgetLines.length) {
+      budgetBox.style.display = '';
+      budgetBox.innerHTML = budgetLines.join('');
+      if (budgetDetails) { budgetDetails.style.display = ''; }
+    } else {
+      budgetBox.style.display = 'none';
+      budgetBox.innerHTML = '';
+      if (budgetDetails) { budgetDetails.style.display = 'none'; budgetDetails.open = false; }
+    }
 
     // items
     const items = list.items || [];

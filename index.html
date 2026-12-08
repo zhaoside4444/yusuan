@@ -169,13 +169,13 @@
 
         <div class="panel">
           <div class="shopping-layout">
-            <div class="shopping-lists">
-              <div class="panel-head compact">
-                <h2>Mes listes</h2>
-                <span class="pill muted" id="shoppingListsCount">0</span>
-              </div>
+            <details class="shopping-lists" id="shoppingListsPanel">
+              <summary class="shopping-lists-summary">
+                <span class="shopping-lists-summary-title">Mes listes <span class="pill muted" id="shoppingListsCount">0</span></span>
+                <span class="muted small">Changer de liste</span>
+              </summary>
               <div id="shoppingLists" class="shopping-lists-items"></div>
-            </div>
+            </details>
 
             <div class="shopping-detail">
               <div class="panel-head compact">
@@ -188,9 +188,14 @@
                 </div>
               </div>
 
-              <div id="shoppingBudgetBox" class="shopping-budget-box" style="display:none"></div>
+              <details class="shopping-budget-details" id="shoppingBudgetDetails">
+                <summary>Budget / total estimé</summary>
+                <div id="shoppingBudgetBox" class="shopping-budget-box" style="display:none"></div>
+              </details>
 
-              <div id="shoppingAddBar" class="shopping-add-bar" style="display:none">
+              <details class="shopping-add-details" id="shoppingAddDetails">
+                <summary>Ajouter un article</summary>
+                <div id="shoppingAddBar" class="shopping-add-bar" style="display:none">
                 <input type="text" class="input" id="shopItemName" placeholder="Ajouter un article (ex. Tomates)" list="shoppingProductDatalist" autocomplete="off">
                 <datalist id="shoppingProductDatalist"></datalist>
                 <input type="text" inputmode="decimal" class="input" id="shopItemQty" placeholder="Qté">
@@ -217,7 +222,8 @@
                 </select>
                 <button class="btn primary" id="btnAddShopItem">Ajouter</button>
               </div>
-              <p class="muted small" id="shoppingAddHint" style="display:none;margin:-4px 0 10px">Prix inconnu ? Laisse vide et saisis-le en magasin. Tu peux modifier quantité/prix ensuite.</p>
+              <p class="muted small" id="shoppingAddHint" style="display:none;margin:8px 0 0">Prix inconnu ? Laisse vide et saisis-le en magasin. Tu peux modifier quantité/prix ensuite.</p>
+              </details>
 
               <div id="shoppingItems" class="shopping-items">
                 <div class="empty-state" style="padding:18px 0">Sélectionne ou crée une liste.</div>
