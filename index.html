@@ -163,7 +163,7 @@
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button class="btn ghost" id="btnManageShoppingTemplates">Modèles</button>
-            <button class="btn primary" id="btnNewList">+ Nouvelle liste</button>
+            <button class="btn secondary" id="btnNewList">+ Nouvelle liste</button>
           </div>
         </div>
 
@@ -184,9 +184,7 @@
                   <p class="muted small" id="shoppingListMeta" style="margin-top:4px">Crée une liste pour préparer un achat (perso ou prestation).</p>
                 </div>
                 <div class="shopping-detail-actions" id="shoppingDetailActions" style="display:none">
-                  <button class="btn ghost small-btn" id="btnSaveListTemplate">Modèle</button>
                   <button class="btn ghost small-btn" id="btnEditList">Modifier</button>
-                  <button class="btn danger ghost small-btn" id="btnDeleteList">Supprimer</button>
                 </div>
               </div>
 
@@ -1240,8 +1238,11 @@
           <span>Note</span>
           <input type="text" class="input" id="shoppingListNote" placeholder="Enseigne prévue, contraintes…">
         </label>
-        <div class="form-actions">
-          <button type="button" class="btn danger ghost" id="btnDeleteListModal" style="display:none">Supprimer</button>
+        <div class="form-actions" style="justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="btn danger ghost" id="btnDeleteListModal" style="display:none">Supprimer</button>
+            <button type="button" class="btn ghost" id="btnSaveListTemplateFromModal" style="display:none">Enregistrer comme modèle</button>
+          </div>
           <div class="form-actions-right">
             <button type="button" class="btn ghost" data-close="shoppingListModal">Annuler</button>
             <button type="submit" class="btn primary">Enregistrer</button>

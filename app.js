@@ -1684,6 +1684,8 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('shoppingListId').value = '';
     $('shoppingListModalTitle').textContent = 'Nouvelle liste de courses';
     $('btnDeleteListModal').style.display = 'none';
+    const saveTpl = $('btnSaveListTemplateFromModal');
+    if (saveTpl) saveTpl.style.display = 'none';
     $('shoppingListMonth').value = currentMonth;
     $('shoppingListDomain').value = 'PERSO';
     renderShoppingTemplateOptions('');
@@ -1694,6 +1696,7 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
       if (!l) return;
       $('shoppingListModalTitle').textContent = 'Modifier la liste';
       $('btnDeleteListModal').style.display = '';
+      if (saveTpl) saveTpl.style.display = '';
       $('shoppingListId').value = l.id;
       $('shoppingListName').value = l.name || '';
       $('shoppingListMonth').value = l.month || currentMonth;
@@ -4113,9 +4116,9 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     if (btnManageTpl) btnManageTpl.addEventListener('click', openShoppingTemplatesManager);
     $('shoppingListForm').addEventListener('submit', saveShoppingListFromForm);
     $('btnDeleteListModal').addEventListener('click', () => { const id = $('shoppingListId').value.trim(); if (id) deleteShoppingListById(id); });
-    $('btnSaveListTemplate').addEventListener('click', saveShoppingListAsTemplate);
+    const btnSaveTemplateModal = $('btnSaveListTemplateFromModal');
+    if (btnSaveTemplateModal) btnSaveTemplateModal.addEventListener('click', saveShoppingListAsTemplate);
     $('btnEditList').addEventListener('click', () => { if (currentShoppingListId) openShoppingListModal(currentShoppingListId); });
-    $('btnDeleteList').addEventListener('click', () => { if (currentShoppingListId) deleteShoppingListById(currentShoppingListId); });
     const tplSel = $('shoppingListTemplate');
     if (tplSel) tplSel.addEventListener('change', () => {
       const t = shoppingTemplates().find(x => x.id === tplSel.value);
