@@ -1000,3 +1000,9 @@ select.input { cursor: pointer; padding-right: 34px; background-image: url("data
 .ocr-line-select { cursor:pointer; align-items:flex-start; }
 .ocr-line-check { margin-top:2px; flex-shrink:0; }
 .ocr-line-select .ocr-line-name { flex:1; }
+
+.calc-mini { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.calc-key { min-width:34px; height:34px; padding:0 10px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); font-size:14px; font-weight:700; cursor:pointer; }
+.calc-key:hover { background:#faf7f5; }
+.calc-key:active { transform: translateY(1px); }
+.calc-key.calc-eval { background: var(--red-soft); color: var(--red); border-color: #efcaca; }

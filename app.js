@@ -4188,6 +4188,69 @@ function isPriceObservation(e) { return e && e.type === 'price_observation'; }
     $('btnAddShopItem').addEventListener('click', addShoppingItemFromBar);
     $('shopItemName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
     $('shopItemPrice').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addShoppingItemFromBar(); } });
+
+    // Mini calculatrice pour champs montant (utile sur mobile: clavier numérique sans + - * /)
+    document.querySelectorAll('[data-calc-ins]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const wrap = btn.closest('[data-calc-for]');
+        const id = wrap ? wrap.getAttribute('data-calc-for') : null;
+        const input = id ? $(id) : null;
+        if (!input) return;
+        const ins = btn.getAttribute('data-calc-ins') || '';
+        const start = typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length;
+        const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : input.value.length;
+        const v = String(input.value || '');
+        input.value = v.slice(0, start) + ins + v.slice(end);
+        const pos = start + ins.length;
+        try { input.focus(); input.setSelectionRange(pos, pos); } catch {}
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    });
+    function evalAmountInput(input) {
+      if (!input) return false;
+      const raw = String(input.value || '').trim();
+      if (!raw) return false;
+      if (!/[+*/()\-]/.test(raw.replace(/^-/, ''))) return false; // plain number, no calc
+      const cents = parseAmountToCents(raw);
+      if (cents == null) { showToast('Calcul invalide.', 'error'); return false; }
+      const n = cents / 100;
+      input.value = n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }
+
+    document.querySelectorAll('[data-calc-eval]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-calc-eval');
+        const input = id ? $(id) : null;
+        if (!input) return;
+        const raw = String(input.value || '').trim();
+        if (!raw) return;
+        if (!/[+*/()\-]/.test(raw.replace(/^-/, ''))) {
+          // still normalize plain number
+          const cents = parseAmountToCents(raw);
+          if (cents == null) { showToast('Calcul invalide.', 'error'); return; }
+          const n = cents / 100;
+          input.value = n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.focus();
+          return;
+        }
+        if (evalAmountInput(input)) input.focus();
+      });
+    });
+
+    ['expenseAmount', 'expenseAmountEur'].forEach(id => {
+      const el = $(id);
+      if (!el) return;
+      el.addEventListener('blur', () => { evalAmountInput(el); });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && /[+*/()\-]/.test(String(el.value||'').replace(/^-/, ''))) {
+          e.preventDefault();
+          evalAmountInput(el);
+        }
+      });
+    });
     $('shopItemName').addEventListener('input', () => {
       const info = getKnownProductInfo($('shopItemName').value);
       if (!info) return;

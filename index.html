@@ -210,7 +210,7 @@
                   <option value="cl">cl</option>
                   <option value="L">L</option>
                 </select>
-                <input type="text" inputmode="decimal" class="input" id="shopItemPrice" placeholder="Prix € (optionnel)">
+                <input type="text" inputmode="text" class="input" id="shopItemPrice" spellcheck="false" placeholder="Prix € (optionnel)">
                 <select class="input" id="shopItemPriceMode" title="Type de prix">
                   <option value="unit">/ unité</option>
                   <option value="total">total ligne</option>
@@ -322,7 +322,7 @@
             <div class="budget-global-main">
               <label class="field" style="margin:0;max-width:260px">
                 <span>Montant pour <span id="budgetMonthName"></span></span>
-                <input type="text" inputmode="decimal" class="input" id="monthlyBudgetInput" placeholder="ex. 1 200,00">
+                <input type="text" inputmode="text" class="input" id="monthlyBudgetInput" spellcheck="false" placeholder="ex. 1 200,00">
               </label>
               <div class="budget-global-actions">
                 <button class="btn primary" id="btnSaveMonthBudget">Appliquer à ce mois</button>
@@ -701,8 +701,17 @@
         <div class="form-row">
           <label class="field">
             <span id="expenseAmountLabel">Montant (€)</span>
-            <input type="text" inputmode="decimal" class="input input-amount" id="expenseAmount" placeholder="0,00" required autocomplete="off">
-            <span class="field-hint">Astuce : calculatrice intégrée, ex. <code>3*2,50+1,20</code></span>
+            <input type="text" inputmode="text" class="input input-amount" id="expenseAmount" placeholder="0,00" required autocomplete="off" spellcheck="false">
+            <span class="field-hint">Astuce : calculatrice intégrée, ex. <code>3*2,50+1,20</code> (ou utilise les touches ci-dessous).</span>
+            <div class="calc-mini" data-calc-for="expenseAmount" aria-label="Calculatrice">
+              <button type="button" class="calc-key" data-calc-ins="+">+</button>
+              <button type="button" class="calc-key" data-calc-ins="-">−</button>
+              <button type="button" class="calc-key" data-calc-ins="*">×</button>
+              <button type="button" class="calc-key" data-calc-ins="/">÷</button>
+              <button type="button" class="calc-key" data-calc-ins="(">(</button>
+              <button type="button" class="calc-key" data-calc-ins=")">)</button>
+              <button type="button" class="calc-key calc-eval" data-calc-eval="expenseAmount">=</button>
+            </div>
           </label>
           <label class="field">
             <span>Date</span>
@@ -734,8 +743,15 @@
         <div class="form-row fx-row" id="fxRow" style="display:none">
           <label class="field">
             <span>Équivalent en EUR (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="expenseAmountEur" placeholder="0,00" autocomplete="off">
+            <input type="text" inputmode="text" class="input" id="expenseAmountEur" placeholder="0,00" autocomplete="off" spellcheck="false">
             <span class="field-hint">Montant compté dans le budget (en euros). Pour une CB, tu peux mettre une estimation puis corriger plus tard.</span>
+            <div class="calc-mini" data-calc-for="expenseAmountEur" aria-label="Calculatrice">
+              <button type="button" class="calc-key" data-calc-ins="+">+</button>
+              <button type="button" class="calc-key" data-calc-ins="-">−</button>
+              <button type="button" class="calc-key" data-calc-ins="*">×</button>
+              <button type="button" class="calc-key" data-calc-ins="/">÷</button>
+              <button type="button" class="calc-key calc-eval" data-calc-eval="expenseAmountEur">=</button>
+            </div>
           </label>
           <label class="field">
             <span id="expenseFxRateLabel">Taux (1 € = … devise)</span>
@@ -932,19 +948,19 @@
         <div class="form-row">
           <label class="field">
             <span>Montant total facturé (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="prestationTotal" placeholder="0,00">
+            <input type="text" inputmode="text" class="input" id="prestationTotal" spellcheck="false" placeholder="0,00">
             <span class="field-hint">Le montant total convenu avec le client.</span>
           </label>
           <label class="field">
             <span>Acompte reçu (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="prestationDeposit" placeholder="0,00">
+            <input type="text" inputmode="text" class="input" id="prestationDeposit" spellcheck="false" placeholder="0,00">
             <span class="field-hint">Le plafond à ne pas dépasser pour les achats.</span>
           </label>
         </div>
         <div class="form-row">
           <label class="field">
             <span>Budget prévu / achats (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="prestationBudget" placeholder="0,00">
+            <input type="text" inputmode="text" class="input" id="prestationBudget" spellcheck="false" placeholder="0,00">
           </label>
           <label class="field">
             <span>Statut</span>
@@ -1002,7 +1018,7 @@
         </label>
         <label class="field">
           <span>Budget mensuel (€)</span>
-          <input type="text" inputmode="decimal" class="input" id="envelopeAmount" placeholder="0,00" required>
+          <input type="text" inputmode="text" class="input" id="envelopeAmount" spellcheck="false" placeholder="0,00" required>
         </label>
         <div class="form-actions">
           <button type="button" class="btn danger ghost" id="btnDeleteEnvelope" style="display:none">Supprimer</button>
@@ -1028,7 +1044,7 @@
           <p class="muted small">Ce montant s'applique à tous les mois, sauf si vous définissez un budget spécifique pour un mois (dans l'onglet Budget). Utile quand vos ressources évoluent.</p>
           <label class="field">
             <span>Budget mensuel par défaut (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="settingDefaultMonthlyBudget" placeholder="ex. 1200">
+            <input type="text" inputmode="text" class="input" id="settingDefaultMonthlyBudget" spellcheck="false" placeholder="ex. 1200">
           </label>
         </div>
         <div class="settings-section">
@@ -1135,7 +1151,7 @@
         <div class="form-row">
           <label class="field">
             <span>Prix constaté (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="priceObsAmount" placeholder="0,00" required>
+            <input type="text" inputmode="text" class="input" id="priceObsAmount" spellcheck="false" placeholder="0,00" required>
           </label>
           <label class="field">
             <span>Date</span>
@@ -1284,7 +1300,7 @@
           </label>
           <label class="field">
             <span>Montant mensuel (€)</span>
-            <input type="text" inputmode="decimal" class="input" id="recurringAmount" placeholder="0,00" required>
+            <input type="text" inputmode="text" class="input" id="recurringAmount" spellcheck="false" placeholder="0,00" required>
           </label>
         </div>
         <label class="field">
@@ -1390,8 +1406,8 @@
               <div></div>
             </div>
             <div class="form-row">
-              <label class="field"><span>Montant reçu (devise)</span><input type="text" inputmode="decimal" class="input" id="fxToAmount" placeholder="ex. 32000"></label>
-              <label class="field"><span>Frais (EUR, optionnel)</span><input type="text" inputmode="decimal" class="input" id="fxFeeEur" placeholder="ex. 3"></label>
+              <label class="field"><span>Montant reçu (devise)</span><input type="text" inputmode="text" class="input" id="fxToAmount" spellcheck="false" placeholder="ex. 32000"></label>
+              <label class="field"><span>Frais (EUR, optionnel)</span><input type="text" inputmode="text" class="input" id="fxFeeEur" spellcheck="false" placeholder="ex. 3"></label>
             </div>
             <p class="muted small" id="fxRatePreview">Saisis les montants pour voir le taux.</p>
             <div class="form-actions" style="padding-top:0">
